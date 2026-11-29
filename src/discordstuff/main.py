@@ -8,7 +8,6 @@ from dotenv import load_dotenv
 
 from discordstuff.config import Config
 from discordstuff.db.connection import create_pool, run_migrations
-from discordstuff.jobs.base import Job
 from discordstuff.jobs.cineplex.client import CineplexClient
 from discordstuff.jobs.cineplex.job import CineplexJob
 from discordstuff.notifications.discord.notifier import DiscordNotifier
@@ -16,7 +15,7 @@ from discordstuff.repository.cineplex.bookable_movie_subscribers import (
     BookableMovieSubscriberRepository,
 )
 from discordstuff.repository.cineplex.notified_movies import NotifiedMovieRepository
-from discordstuff.scheduler import JobScheduler
+from discordstuff.scheduler import JobScheduler, ScheduledJob
 
 logger = logging.getLogger(__name__)
 
@@ -36,11 +35,15 @@ def configure_logging() -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
-def build_jobs(config: Config, pool: asyncpg.Pool, cineplex_client: CineplexClient) -> list[Job]:
-    jobs: list[Job] = []
+def build_jobs(
+    config: Config, pool: asyncpg.Pool, cineplex_client: CineplexClient
+) -> list[ScheduledJob]:
+    jobs: list[ScheduledJob] = []
     if "cineplex" in config.enabled_jobs:
         repository = NotifiedMovieRepository(pool)
-        jobs.append(CineplexJob(cineplex_client, repository))
+        jobs.append(
+            ScheduledJob(CineplexJob(cineplex_client, repository), config.job_interval_seconds)
+        )
     return jobs
 
 
@@ -54,13 +57,10 @@ async def main() -> None:
     cineplex_client = CineplexClient()
     notifier = DiscordNotifier(config, subscribers, cineplex_client)
     jobs = build_jobs(config, pool, cineplex_client)
-    scheduler = JobScheduler(
-        jobs=jobs, notifier=notifier, interval_seconds=config.job_interval_seconds
-    )
+    scheduler = JobScheduler(scheduled_jobs=jobs, notifier=notifier)
     logger.info(
-        "Starting with jobs %s every %ss (%s)",
-        sorted(config.enabled_jobs) or "none",
-        config.job_interval_seconds,
+        "Starting with jobs %s (%s)",
+        ", ".join(f"{s.job.name} every {s.interval_seconds}s" for s in jobs) or "none",
         "dev" if config.is_dev else "prod",
     )
 
