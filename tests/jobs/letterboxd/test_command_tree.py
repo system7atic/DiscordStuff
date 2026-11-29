@@ -73,10 +73,21 @@ def test_test_letterboxd_is_registered_only_in_dev():
     assert LETTERBOXD_COMMANDS <= names
 
 
-def test_member_options_autocomplete_from_followed_members():
+def _only_option(discord_client, command_name: str) -> dict:
+    command = discord_client.tree.get_command(command_name, guild=discord_client.guild)
+    [option] = command.to_dict(discord_client.tree)["options"]
+    return option
+
+
+def test_unfollow_autocompletes_from_followed_members():
     discord_client = _build_tree(is_dev=False)
 
-    for name in ("unfollow-letterboxd-member", "refresh-letterboxd"):
-        command = discord_client.tree.get_command(name, guild=discord_client.guild)
-        [option] = command.to_dict(discord_client.tree)["options"]
-        assert option["autocomplete"] is True, name
+    assert _only_option(discord_client, "unfollow-letterboxd-member")["autocomplete"] is True
+
+
+def test_refresh_takes_the_member_as_free_text():
+    discord_client = _build_tree(is_dev=False)
+
+    option = _only_option(discord_client, "refresh-letterboxd")
+    assert not option.get("autocomplete", False)
+    assert option["type"] == 3  # Discord's STRING option type

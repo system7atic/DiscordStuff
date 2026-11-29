@@ -125,8 +125,7 @@ def register_letterboxd_commands(
         description="Check a followed member's diary now and post anything new",
         guild=guild,
     )
-    @app_commands.describe(member="The followed member to check")
-    @app_commands.autocomplete(member=followed_member_choices)
+    @app_commands.describe(member="The followed member's Letterboxd username")
     async def refresh(interaction: discord.Interaction, member: str) -> None:
         # Fetching can overrun the 3-second window, and may wait on a poll.
         await interaction.response.defer(ephemeral=True, thinking=True)
