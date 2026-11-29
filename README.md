@@ -10,7 +10,7 @@ See `CONTEXT.md` for the glossary (Notifier, Job, Theatre, Bookable, etc.).
 src/discordstuff/
 ├── config.py            # env-driven, immutable Config
 ├── main.py               # entrypoint: wires everything together
-├── scheduler.py          # generic JobScheduler — runs enabled jobs on an interval
+├── scheduler.py          # generic JobScheduler — one loop per enabled job, each on its own interval
 ├── notifications/
 │   ├── base.py           # Notifier protocol (the "black box")
 │   └── discord/
@@ -22,20 +22,27 @@ src/discordstuff/
 │       └── notifier.py   # DiscordNotifier
 ├── jobs/
 │   ├── base.py           # Job protocol
-│   └── cineplex/         # first Job: Cineplex ticket-availability alerts
-│       ├── client.py          # Cineplex API wrapper
-│       ├── bookable_movies.py # movie/batch domain types, grouping logic + per-theatre listing
-│       └── job.py
+│   ├── cineplex/         # first Job: Cineplex ticket-availability alerts
+│   │   ├── client.py          # Cineplex API wrapper
+│   │   ├── bookable_movies.py # movie/batch domain types, grouping logic + per-theatre listing
+│   │   └── job.py
+│   └── letterboxd/       # second Job: followed members' Letterboxd diary activity
+│       ├── client.py, feed.py # RSS fetching and parsing
+│       ├── dedupe.py          # what counts as Activity
+│       ├── job.py             # polling, follow, refresh (+ health.py, rate_limits.py)
+│       ├── setup.py           # builds the job and registers its commands
+│       └── discord/           # its own cards, publisher and slash commands
 ├── repository/
-│   └── cineplex/
-│       ├── bookable_movie_subscribers.py # bookable_movie_subscribers persistence
-│       └── notified_movies.py            # notified_movies persistence
+│   ├── cineplex/
+│   │   ├── bookable_movie_subscribers.py # bookable_movie_subscribers persistence
+│   │   └── notified_movies.py            # notified_movies persistence
+│   └── letterboxd/       # followed members, seen entries, Letterboxd subscribers
 └── db/
     ├── connection.py      # asyncpg pool + migration runner
     └── migrations/
 ```
 
-Adding a new Job means adding a new package under `jobs/` and registering it in `main.py`'s `build_jobs`. It only needs to accept a `Notifier` in `run()` — it never talks to Discord directly.
+Adding a new Job means adding a new package under `jobs/` and registering it in `main.py`. It only needs to accept a `Notifier` in `run()`. The Letterboxd job shows the pattern for a Job with its own Discord messages and commands: they live in its own package, built on the generic `DiscordClient`, so it never depends on another Job's code.
 
 ## Running
 
