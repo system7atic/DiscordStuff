@@ -1,7 +1,10 @@
 """Wording for each Job outcome, kept apart from the command plumbing."""
 
+from datetime import timedelta
+
 import discord
 
+from discordstuff.jobs.letterboxd.job import MAX_FOLLOWED_MEMBERS
 from discordstuff.jobs.letterboxd.models import FollowedMember
 from discordstuff.jobs.letterboxd.outcomes import (
     FollowOutcome,
@@ -9,11 +12,25 @@ from discordstuff.jobs.letterboxd.outcomes import (
     RefreshOutcome,
     RefreshStatus,
 )
-from discordstuff.jobs.letterboxd.rate_limits import MAX_REFRESHES_PER_WINDOW
+from discordstuff.jobs.letterboxd.rate_limits import MAX_REFRESHES_PER_WINDOW, REFRESH_WINDOW
 
 
 def _name(username: str) -> str:
     return f"**{discord.utils.escape_markdown(username)}**"
+
+
+def _slow_down(retry_in_seconds: int) -> str:
+    return f"Letterboxd asked us to slow down, try again in {retry_in_seconds}s."
+
+
+def _unreachable(username: str) -> str:
+    # Deliberately generic: the actual error goes to ALERT_LIST, not the channel.
+    return f"Couldn't reach Letterboxd for {_name(username)}, try again shortly."
+
+
+def _window(window: timedelta) -> str:
+    seconds = int(window.total_seconds())
+    return "a minute" if seconds == 60 else f"every {seconds} seconds"
 
 
 def follow_reply(outcome: FollowOutcome) -> str:
@@ -26,13 +43,13 @@ def follow_reply(outcome: FollowOutcome) -> str:
         case FollowStatus.ALREADY_FOLLOWED:
             return f"{name} is already followed."
         case FollowStatus.TOO_MANY_MEMBERS:
-            return "25 members are already followed. Unfollow someone first."
+            return f"{MAX_FOLLOWED_MEMBERS} members are already followed. Unfollow someone first."
         case FollowStatus.NOT_FOUND:
             return f"There's no Letterboxd member called {name}."
         case FollowStatus.BACKING_OFF:
-            return f"Letterboxd asked us to slow down, try again in {outcome.retry_in_seconds}s."
+            return _slow_down(outcome.retry_in_seconds)
         case FollowStatus.UNAVAILABLE:
-            return f"Couldn't reach Letterboxd for {name}, try again shortly."
+            return _unreachable(outcome.username)
 
 
 def follow_announcement(outcome: FollowOutcome) -> str:
@@ -43,25 +60,33 @@ def follow_announcement(outcome: FollowOutcome) -> str:
     )
 
 
+def unfollowed_reply(username: str) -> str:
+    return f"Unfollowed {_name(username)} on Letterboxd."
+
+
+def not_followed_reply(username: str) -> str:
+    return f"{_name(username)} isn't followed."
+
+
 def refresh_reply(outcome: RefreshOutcome) -> str:
     name = _name(outcome.username)
     match outcome.status:
         case RefreshStatus.POSTED:
-            plural = "entry" if outcome.posted_count == 1 else "entries"
-            return f"Posted {outcome.posted_count} new {plural} for {name}."
+            noun = "entry" if outcome.posted_count == 1 else "entries"
+            return f"Posted {outcome.posted_count} new {noun} for {name}."
         case RefreshStatus.NOTHING_NEW:
             return f"No new diary entries for {name}."
         case RefreshStatus.NOT_FOLLOWED:
             return f"{name} isn't followed. Follow them with `/follow-letterboxd-member`."
         case RefreshStatus.TOO_MANY_REFRESHES:
             return (
-                f"Only {MAX_REFRESHES_PER_WINDOW} refreshes a minute, "
+                f"Only {MAX_REFRESHES_PER_WINDOW} refreshes {_window(REFRESH_WINDOW)}, "
                 f"try again in {outcome.retry_in_seconds}s."
             )
         case RefreshStatus.BACKING_OFF:
-            return f"Letterboxd asked us to slow down, try again in {outcome.retry_in_seconds}s."
+            return _slow_down(outcome.retry_in_seconds)
         case RefreshStatus.FAILED:
-            return f"Couldn't reach Letterboxd for {name}, try again shortly."
+            return _unreachable(outcome.username)
 
 
 def followed_members_reply(members: list[FollowedMember]) -> str:

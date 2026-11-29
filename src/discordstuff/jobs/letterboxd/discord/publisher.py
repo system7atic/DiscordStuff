@@ -11,7 +11,7 @@ from discordstuff.notifications.discord.client import DiscordClient
 logger = logging.getLogger(__name__)
 
 
-class SubscriberSource(Protocol):
+class LetterboxdSubscriberSource(Protocol):
     async def list_all(self) -> list[int]: ...
 
 
@@ -20,22 +20,27 @@ class DiscordActivityPublisher:
     DiscordClient rather than the Cineplex notifier."""
 
     def __init__(
-        self, discord_client: DiscordClient, channel_id: int, subscribers: SubscriberSource
+        self,
+        discord_client: DiscordClient,
+        channel_id: int,
+        letterboxd_subscribers: LetterboxdSubscriberSource,
     ):
         self._discord = discord_client
         self._channel_id = channel_id
-        self._subscribers = subscribers
+        self._letterboxd_subscribers = letterboxd_subscribers
 
     async def publish(self, activities: Sequence[Activity]) -> None:
         """Raises if any message fails, so the Job records nothing and retries.
         A failure after the mentions went out can repeat them next cycle, which
         is preferred over a lost alert."""
         channel = await self._channel()
-        subscriber_ids = await self._subscribers.list_all()
+        subscriber_ids = await self._letterboxd_subscribers.list_all()
         for message in build_activity_messages(activities, subscriber_ids):
             await channel.send(**message)
         logger.info(
-            "Posted %d Letterboxd Activity to %d subscribers", len(activities), len(subscriber_ids)
+            "Posted %d Letterboxd Activity to %d Letterboxd subscribers",
+            len(activities),
+            len(subscriber_ids),
         )
 
     async def announce(self, content: str) -> None:

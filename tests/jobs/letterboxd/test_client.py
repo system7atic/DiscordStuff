@@ -36,8 +36,8 @@ async def test_a_missing_member_raises_member_not_found():
 
 @pytest.mark.parametrize(
     ("headers", "expected_seconds"),
-    [({"Retry-After": "120"}, 120), ({}, 300)],
-    ids=["retry-after-given", "retry-after-missing"],
+    [({"Retry-After": "120"}, 120), ({}, 300), ({"Retry-After": "999999"}, 3600)],
+    ids=["retry-after-given", "retry-after-missing", "retry-after-capped-at-an-hour"],
 )
 async def test_a_429_raises_rate_limited_with_the_wait(headers, expected_seconds):
     with pytest.raises(RateLimitedError) as caught:

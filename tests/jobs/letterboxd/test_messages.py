@@ -39,13 +39,13 @@ def _cards(messages: list[dict]) -> list[discord.ui.Container]:
 def test_mentions_go_in_their_own_message_ahead_of_the_card():
     activity = _activity("alex", 1, member_name="Alex Example")
 
-    mention, card = build_activity_messages([activity], subscriber_ids=[111, 222])
+    mention, card = build_activity_messages([activity], letterboxd_subscriber_ids=[111, 222])
 
     assert mention == {"content": "<@111> <@222> **New Letterboxd activity**"}
     assert isinstance(card["view"], discord.ui.LayoutView)
 
 
-def test_with_no_subscribers_the_card_still_posts_without_a_mention_message():
+def test_with_no_letterboxd_subscribers_the_card_still_posts_without_a_mention_message():
     messages = build_activity_messages([_activity("alex", 1, member_name="Alex")], [])
 
     assert [list(message) for message in messages] == [["view"]]

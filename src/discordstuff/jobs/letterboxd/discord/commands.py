@@ -13,7 +13,9 @@ from discordstuff.jobs.letterboxd.discord.replies import (
     follow_announcement,
     follow_reply,
     followed_members_reply,
+    not_followed_reply,
     refresh_reply,
+    unfollowed_reply,
 )
 from discordstuff.jobs.letterboxd.discord.samples import sample_activities
 from discordstuff.jobs.letterboxd.job import LetterboxdJob, normalise_username
@@ -26,7 +28,7 @@ logger = logging.getLogger(__name__)
 MAX_AUTOCOMPLETE_CHOICES = 25
 
 
-class SubscriberStore(Protocol):
+class LetterboxdSubscriberStore(Protocol):
     async def add(self, user_id: int) -> None: ...
     async def remove(self, user_id: int) -> None: ...
 
@@ -35,7 +37,7 @@ def register_letterboxd_commands(
     tree: app_commands.CommandTree,
     guild: discord.Object,
     job: LetterboxdJob,
-    subscribers: SubscriberStore,
+    letterboxd_subscribers: LetterboxdSubscriberStore,
     publisher: DiscordActivityPublisher,
     notifier: Notifier,
 ) -> None:
@@ -73,16 +75,15 @@ def register_letterboxd_commands(
     @app_commands.autocomplete(member=followed_member_choices)
     async def unfollow(interaction: discord.Interaction, member: str) -> None:
         username = normalise_username(member)
-        name = f"**{discord.utils.escape_markdown(username)}**"
         followed = {m.username for m in await job.followed_members()}
         if username not in followed:
-            await interaction.response.send_message(f"{name} isn't followed.", ephemeral=True)
+            await interaction.response.send_message(not_followed_reply(username), ephemeral=True)
             return
         # Waits for any running poll to finish, which can take a while.
         await interaction.response.defer(thinking=True)
         removed = await job.unfollow(username)
         await interaction.followup.send(
-            f"Unfollowed {name} on Letterboxd." if removed else f"{name} isn't followed."
+            unfollowed_reply(username) if removed else not_followed_reply(username)
         )
 
     @tree.command(
@@ -91,7 +92,7 @@ def register_letterboxd_commands(
         guild=guild,
     )
     async def subscribe(interaction: discord.Interaction) -> None:
-        await subscribers.add(interaction.user.id)
+        await letterboxd_subscribers.add(interaction.user.id)
         await interaction.response.send_message(
             "You'll be @mentioned about new Letterboxd activity from every followed member.",
             ephemeral=True,
@@ -103,7 +104,7 @@ def register_letterboxd_commands(
         guild=guild,
     )
     async def unsubscribe(interaction: discord.Interaction) -> None:
-        await subscribers.remove(interaction.user.id)
+        await letterboxd_subscribers.remove(interaction.user.id)
         await interaction.response.send_message(
             "You won't be @mentioned about Letterboxd activity any more.", ephemeral=True
         )

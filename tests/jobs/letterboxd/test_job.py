@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import timedelta
 
 import pytest
@@ -65,7 +66,7 @@ def harness() -> Harness:
     return Harness()
 
 
-async def test_following_is_silent_and_a_later_log_posts_once(harness):
+async def test_following_is_silent_and_a_later_diary_entry_posts_once(harness):
     await harness.follow("alex", entry(1, published_at=BEFORE_SEED))
     await harness.poll()
     assert harness.posted() == []
@@ -109,7 +110,7 @@ async def test_removing_a_review_is_silent_and_re_adding_it_posts_again(harness)
     assert harness.posted() == [[("alex", 1)]]
 
 
-async def test_a_member_with_an_empty_feed_still_gets_their_first_log_posted(harness):
+async def test_a_member_with_an_empty_feed_still_gets_their_first_diary_entry_posted(harness):
     await harness.follow("alex")
 
     harness.feeds.feeds["alex"] = [entry(1, published_at=AFTER_SEED)]
@@ -418,3 +419,40 @@ async def test_unfollowing_and_following_again_re_seeds_silently(harness):
 
     assert harness.posted() == []
     assert [member.username for member in await harness.job.followed_members()] == ["alex"]
+
+
+async def test_repeated_failed_refreshes_dm_once_then_send_a_recovery_dm(harness):
+    await harness.follow("alex")
+    harness.feeds.feeds["alex"] = FeedUnavailableError("Letterboxd returned HTTP 503")
+
+    for _ in range(3):
+        await harness.refresh("alex")
+    harness.feeds.feeds["alex"] = []
+    await harness.refresh("alex")
+
+    assert [alert.title for alert in harness.notifier.errors] == [
+        "Refresh of Letterboxd member 'alex' failed",
+        "Letterboxd feed for 'alex' is working again",
+    ]
+
+
+async def test_a_failed_post_during_refresh_dms_and_still_raises(harness):
+    await harness.follow("alex")
+    harness.feeds.feeds["alex"] = [entry(1, published_at=AFTER_SEED)]
+    harness.publisher.fail_with = RuntimeError("Missing Access")
+
+    with pytest.raises(RuntimeError):
+        await harness.refresh("alex")
+
+    [alert] = harness.notifier.errors
+    assert alert.title == "Refresh of Letterboxd member 'alex' couldn't post"
+    assert "Missing Access" in alert.body
+
+
+async def test_a_rating_change_on_a_seen_entry_is_silent(harness):
+    await harness.follow("alex", entry(1, published_at=BEFORE_SEED))
+
+    harness.feeds.feeds["alex"] = [replace(entry(1, published_at=BEFORE_SEED), rating=1.5)]
+    await harness.poll()
+
+    assert harness.posted() == []

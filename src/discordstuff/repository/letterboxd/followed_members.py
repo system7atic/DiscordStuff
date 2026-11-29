@@ -24,6 +24,10 @@ _UPSERT_SEEN_ENTRY = """
 """
 
 
+def _seen_rows(username: str, entries: Sequence[SeenEntry]) -> list[tuple[str, int, bool]]:
+    return [(username, entry.entry_id, entry.reviewed) for entry in entries]
+
+
 class FollowedMemberRepository:
     """Followed members, their failure state, and the Diary entries already seen
     for each. Usernames are stored lowercase."""
@@ -62,10 +66,7 @@ class FollowedMemberRepository:
             )
             if inserted is None:
                 return False
-            await conn.executemany(
-                _UPSERT_SEEN_ENTRY,
-                [(member.username, entry.entry_id, entry.reviewed) for entry in entries],
-            )
+            await conn.executemany(_UPSERT_SEEN_ENTRY, _seen_rows(member.username, entries))
             return True
 
     async def remove(self, username: str) -> bool:
@@ -104,7 +105,4 @@ class FollowedMemberRepository:
         if not entries:
             return
         async with self._pool.acquire() as conn:
-            await conn.executemany(
-                _UPSERT_SEEN_ENTRY,
-                [(username, entry.entry_id, entry.reviewed) for entry in entries],
-            )
+            await conn.executemany(_UPSERT_SEEN_ENTRY, _seen_rows(username, entries))

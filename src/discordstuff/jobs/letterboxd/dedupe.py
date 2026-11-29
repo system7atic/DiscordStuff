@@ -21,7 +21,7 @@ def classify(
     entries: Sequence[FeedEntry], seen: dict[int, bool], seeded_at: datetime
 ) -> Classification:
     """Applies the dedupe table (spec section 2). "New" means first sight of the
-    ID, never the watched date, so a backdated log still notifies."""
+    ID, never the watched date, so a backdated Diary entry still notifies."""
     activity: list[FeedEntry] = []
     record_silently: list[SeenEntry] = []
     for entry in entries:

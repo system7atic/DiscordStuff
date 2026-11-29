@@ -13,6 +13,8 @@ REQUEST_TIMEOUT_SECONDS = 15
 CONNECT_RETRIES = 3
 # Used when a 429 has no usable Retry-After, so we still back off for a while.
 DEFAULT_RETRY_AFTER_SECONDS = 300
+# A broken or hostile header can't pause the job for longer than this.
+MAX_RETRY_AFTER_SECONDS = 3600
 
 
 class LetterboxdFeedError(Exception):
@@ -39,7 +41,8 @@ class FeedUnavailableError(LetterboxdFeedError):
 
 def _retry_after_seconds(response: httpx.Response) -> int:
     raw = response.headers.get("Retry-After", "").strip()
-    return int(raw) if raw.isdigit() else DEFAULT_RETRY_AFTER_SECONDS
+    seconds = int(raw) if raw.isdigit() else DEFAULT_RETRY_AFTER_SECONDS
+    return min(seconds, MAX_RETRY_AFTER_SECONDS)
 
 
 def _raise_for_status(response: httpx.Response) -> None:

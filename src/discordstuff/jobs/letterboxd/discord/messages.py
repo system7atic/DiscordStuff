@@ -118,7 +118,7 @@ class _CardBuilder:
 
 
 def build_activity_messages(
-    activities: Sequence[Activity], subscriber_ids: Sequence[int]
+    activities: Sequence[Activity], letterboxd_subscriber_ids: Sequence[int]
 ) -> list[dict]:
     """The mentions go in their own message ahead of the card(s), since Discord
     doesn't allow `content` alongside a Components V2 view. It's left out when
@@ -128,8 +128,8 @@ def build_activity_messages(
         builder.add_member(_escape(group[0].entry.member_name), group)
 
     messages: list[dict] = []
-    if subscriber_ids:
-        mentions = " ".join(f"<@{user_id}>" for user_id in subscriber_ids)
+    if letterboxd_subscriber_ids:
+        mentions = " ".join(f"<@{user_id}>" for user_id in letterboxd_subscriber_ids)
         messages.append({"content": f"{mentions} {HEADER}"})
     for card in builder.cards:
         view = discord.ui.LayoutView()

@@ -20,13 +20,6 @@ class LetterboxdSubscriberRepository:
         async with self._pool.acquire() as conn:
             await conn.execute("DELETE FROM letterboxd_subscribers WHERE user_id = $1", user_id)
 
-    async def is_subscribed(self, user_id: int) -> bool:
-        async with self._pool.acquire() as conn:
-            found = await conn.fetchval(
-                "SELECT 1 FROM letterboxd_subscribers WHERE user_id = $1", user_id
-            )
-            return found is not None
-
     async def list_all(self) -> list[int]:
         async with self._pool.acquire() as conn:
             rows = await conn.fetch(

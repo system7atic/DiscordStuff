@@ -29,8 +29,10 @@ def build_letterboxd_job(
 ) -> ScheduledJob:
     """Must run before the Discord client starts, so its commands are in the
     tree when it syncs."""
-    subscribers = LetterboxdSubscriberRepository(pool)
-    publisher = DiscordActivityPublisher(discord_client, config.discord_channel_id, subscribers)
+    letterboxd_subscribers = LetterboxdSubscriberRepository(pool)
+    publisher = DiscordActivityPublisher(
+        discord_client, config.discord_channel_id, letterboxd_subscribers
+    )
     job = LetterboxdJob(
         client=LetterboxdClient(),
         members=FollowedMemberRepository(pool),
@@ -38,7 +40,12 @@ def build_letterboxd_job(
         clock=utc_now,
     )
     register_letterboxd_commands(
-        discord_client.tree, discord_client.guild, job, subscribers, publisher, notifier
+        discord_client.tree,
+        discord_client.guild,
+        job,
+        letterboxd_subscribers,
+        publisher,
+        notifier,
     )
     if config.is_dev:
         register_letterboxd_test_command(discord_client.tree, discord_client.guild)

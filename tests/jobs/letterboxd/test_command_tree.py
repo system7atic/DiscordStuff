@@ -38,7 +38,7 @@ def _build_tree(is_dev: bool):
         discord_client.tree,
         discord_client.guild,
         job=None,
-        subscribers=None,
+        letterboxd_subscribers=None,
         publisher=None,
         notifier=None,
     )

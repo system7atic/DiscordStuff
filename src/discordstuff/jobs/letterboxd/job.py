@@ -6,6 +6,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime
 from typing import Protocol
 
+from discordstuff.errors import describe_exception
 from discordstuff.jobs.letterboxd.client import (
     LetterboxdFeedError,
     MemberNotFoundError,
@@ -21,7 +22,7 @@ from discordstuff.jobs.letterboxd.outcomes import (
     RefreshStatus,
 )
 from discordstuff.jobs.letterboxd.rate_limits import RateLimits
-from discordstuff.notifications.base import Notifier
+from discordstuff.notifications.base import Notification, Notifier
 
 logger = logging.getLogger(__name__)
 
@@ -153,9 +154,20 @@ class LetterboxdJob:
             except LetterboxdFeedError as exc:
                 await self._health.report_refresh_failure(member, exc, notifier)
                 return RefreshOutcome(RefreshStatus.FAILED, username)
-            posted = await self._publish_and_record(
-                [await self._take_in(member, entries, notifier)]
-            )
+            found = await self._take_in(member, entries, notifier)
+            try:
+                posted = await self._publish_and_record([found])
+            except Exception as exc:
+                # A scheduled poll's failure reaches ALERT_LIST through the
+                # scheduler, but a command's doesn't, so DM it here. Re-raised
+                # so the command still gets its generic private reply.
+                await notifier.send_error(
+                    Notification(
+                        title=f"Refresh of Letterboxd member '{username}' couldn't post",
+                        body=describe_exception(exc),
+                    )
+                )
+                raise
         if posted:
             return RefreshOutcome(RefreshStatus.POSTED, username, posted_count=posted)
         return RefreshOutcome(RefreshStatus.NOTHING_NEW, username)
@@ -167,7 +179,7 @@ class LetterboxdJob:
         rejection = await self._follow_rejection(username)
         if rejection:
             return rejection
-        # Taken before the fetch, so an entry logged while it's in flight is
+        # Taken before the fetch, so a Diary entry added while it's in flight is
         # newer than seeded_at and still notifies.
         seeded_at = self._clock()
         try:

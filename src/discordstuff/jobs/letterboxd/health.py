@@ -72,10 +72,12 @@ class MemberHealth:
         self, member: FollowedMember, exc: LetterboxdFeedError, notifier: Notifier
     ) -> None:
         """A failed refresh DMs at once, unless this failure was already alerted,
-        and doesn't add to the consecutive count."""
+        and doesn't add to the consecutive count. It's recorded as alerted, so
+        repeated refreshes don't repeat the DM and recovery sends one."""
         logger.warning("Refresh of Letterboxd member %r failed: %s", member.username, exc)
         if member.failure_alerted:
             return
+        await self._store.save_health(replace(member, failure_alerted=True))
         await notifier.send_error(
             Notification(
                 title=f"Refresh of Letterboxd member '{member.username}' failed",
