@@ -1,0 +1,120 @@
+"""In-memory stand-ins for the Letterboxd Job's collaborators."""
+
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+
+from discordstuff.jobs.letterboxd.models import FeedEntry, FollowedMember, SeenEntry
+
+T0 = datetime(2026, 11, 29, 22, 0, tzinfo=UTC)
+
+
+def entry(
+    entry_id: int,
+    *,
+    reviewed: bool = False,
+    published_at: datetime | None = None,
+    rewatch: bool = False,
+    member_name: str = "Alex Example",
+    film_title: str = "Past Lives",
+) -> FeedEntry:
+    return FeedEntry(
+        entry_id=entry_id,
+        reviewed=reviewed,
+        member_name=member_name,
+        film_title=film_title,
+        film_year=2023,
+        rating=4.0,
+        rewatch=rewatch,
+        watched_date=None,
+        poster_url=None,
+        link=f"https://letterboxd.com/alex/film/{entry_id}/",
+        published_at=published_at or T0 + timedelta(hours=1),
+    )
+
+
+class FakeClock:
+    def __init__(self, now: datetime = T0):
+        self.now = now
+
+    def __call__(self) -> datetime:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += timedelta(seconds=seconds)
+
+
+class FakeFeeds:
+    """Each member's feed: a list of entries, or an exception to raise."""
+
+    def __init__(self, feeds: dict[str, list[FeedEntry] | Exception] | None = None):
+        self.feeds = dict(feeds or {})
+        self.requested: list[str] = []
+
+    async def fetch_feed(self, username: str) -> list[FeedEntry]:
+        self.requested.append(username)
+        feed = self.feeds[username]
+        if isinstance(feed, Exception):
+            raise feed
+        return list(feed)
+
+
+class InMemoryMembers:
+    def __init__(self) -> None:
+        self.members: dict[str, FollowedMember] = {}
+        self.seen: dict[str, dict[int, bool]] = {}
+
+    async def list_all(self) -> list[FollowedMember]:
+        return [self.members[name] for name in sorted(self.members)]
+
+    async def get(self, username: str) -> FollowedMember | None:
+        return self.members.get(username)
+
+    async def add_seeded(self, member: FollowedMember, entries: list[SeenEntry]) -> bool:
+        if member.username in self.members:
+            return False
+        self.members[member.username] = member
+        self.seen[member.username] = {e.entry_id: e.reviewed for e in entries}
+        return True
+
+    async def remove(self, username: str) -> bool:
+        self.seen.pop(username, None)
+        return self.members.pop(username, None) is not None
+
+    async def save_health(self, member: FollowedMember) -> None:
+        self.members[member.username] = member
+
+    async def list_seen(self, username: str) -> dict[int, bool]:
+        return dict(self.seen[username])
+
+    async def record_seen(self, username: str, entries: list[SeenEntry]) -> None:
+        self.seen[username].update({e.entry_id: e.reviewed for e in entries})
+
+    def put(self, username: str, **health) -> None:
+        """Sets a member's stored failure state directly, for arranging a test."""
+        self.members[username] = replace(self.members[username], **health)
+
+
+class RecordingPublisher:
+    def __init__(self) -> None:
+        self.posts: list[list] = []
+        self.fail_with: Exception | None = None
+
+    async def publish(self, activities) -> None:
+        if self.fail_with:
+            raise self.fail_with
+        self.posts.append(list(activities))
+
+
+class RecordingNotifier:
+    def __init__(self) -> None:
+        self.errors: list = []
+
+    async def send_bookable_movies(self, theatre_movies) -> None:
+        raise AssertionError("the Letterboxd job must never use the Cineplex path")
+
+    async def send_error(self, notification) -> None:
+        self.errors.append(notification)
+
+
+async def no_sleep(seconds: float) -> None:
+    return None
