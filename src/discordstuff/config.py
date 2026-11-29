@@ -1,6 +1,8 @@
 import os
 from dataclasses import dataclass
 
+DEFAULT_LETTERBOXD_INTERVAL_SECONDS = 1800
+
 
 @dataclass(frozen=True)
 class Config:
@@ -12,6 +14,7 @@ class Config:
     job_interval_seconds: int
     alert_list: frozenset[int]
     is_dev: bool
+    letterboxd_interval_seconds: int = DEFAULT_LETTERBOXD_INTERVAL_SECONDS
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -28,6 +31,12 @@ class Config:
             # Defaults to prod so a missing APP_ENV never accidentally exposes
             # dev-only commands (like /test-bookable-movies) on the real bot.
             is_dev=os.environ.get("APP_ENV", "prod").strip().lower() == "dev",
+            letterboxd_interval_seconds=_parse_int(
+                "LETTERBOXD_INTERVAL_SECONDS",
+                os.environ.get(
+                    "LETTERBOXD_INTERVAL_SECONDS", str(DEFAULT_LETTERBOXD_INTERVAL_SECONDS)
+                ),
+            ),
         )
 
 
@@ -42,7 +51,9 @@ def _parse_int(name: str, raw: str) -> int:
     try:
         return int(raw.strip())
     except ValueError:
-        raise ValueError(f"Environment variable {name} must be a whole number, got {raw!r}") from None
+        raise ValueError(
+            f"Environment variable {name} must be a whole number, got {raw!r}"
+        ) from None
 
 
 def _parse_enabled_jobs(raw: str) -> frozenset[str]:

@@ -95,3 +95,17 @@ def test_from_env_names_alert_list_when_a_user_id_is_malformed(monkeypatch):
 
     with pytest.raises(ValueError, match="ALERT_LIST"):
         Config.from_env()
+
+
+def test_from_env_defaults_letterboxd_interval_to_half_an_hour(monkeypatch):
+    _set_required_env(monkeypatch)
+    monkeypatch.delenv("LETTERBOXD_INTERVAL_SECONDS", raising=False)
+
+    assert Config.from_env().letterboxd_interval_seconds == 1800
+
+
+def test_from_env_reads_letterboxd_interval(monkeypatch):
+    _set_required_env(monkeypatch)
+    monkeypatch.setenv("LETTERBOXD_INTERVAL_SECONDS", "900")
+
+    assert Config.from_env().letterboxd_interval_seconds == 900
