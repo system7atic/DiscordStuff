@@ -10,7 +10,7 @@ _POSTER_URL = (
     "nN4cEJMHJHbJBsp3vvvhtNWLGqg-0-600-0-900-crop.jpg"
 )
 _START = datetime(2026, 11, 1, 12, 0, tzinfo=UTC)
-# Enough for Sam's Activity to pass Discord's 40-component cap and continue.
+# With Alex's 4, enough to pass 10 embeds and continue in a second message.
 _CONTINUATION_COUNT = 10
 
 
