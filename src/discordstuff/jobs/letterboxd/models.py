@@ -57,9 +57,47 @@ class ActivityKind(Enum):
 
 
 @dataclass(frozen=True)
+class FilmRatings:
+    """What everyone else rated a film, each on its own site's scale. Any can be
+    missing: a new film may have too few ratings for Letterboxd to show an
+    average, and IMDb's sites are only asked when an OMDb key is configured."""
+
+    letterboxd: float | None = None  # out of 5
+    imdb: float | None = None  # out of 10
+    rotten_tomatoes: int | None = None  # percent
+    metacritic: int | None = None  # out of 100
+
+    @property
+    def consensus(self) -> float | None:
+        """The plain mean of every available score, each converted to out of 5."""
+        scores = [
+            score
+            for score in (
+                self.letterboxd,
+                self.imdb / 2 if self.imdb is not None else None,
+                self.rotten_tomatoes / 20 if self.rotten_tomatoes is not None else None,
+                self.metacritic / 20 if self.metacritic is not None else None,
+            )
+            if score is not None
+        ]
+        return sum(scores) / len(scores) if scores else None
+
+
+@dataclass(frozen=True)
+class SecondOpinion:
+    """The easter egg on a card from a member whose own rating says nothing
+    about the film (they give everything five stars): a remark about it, and
+    what everyone else thought."""
+
+    remark: str
+    ratings: FilmRatings
+
+
+@dataclass(frozen=True)
 class Activity:
     username: str
     entry: FeedEntry
+    second_opinion: SecondOpinion | None = None
 
     @property
     def kind(self) -> ActivityKind:

@@ -83,6 +83,12 @@ class ActivityPublisher(Protocol):
         ...
 
 
+class ActivityDecorator(Protocol):
+    async def add_to(self, activities: Sequence[Activity]) -> list[Activity]:
+        """Extras for the cards, such as a second opinion. Must not raise."""
+        ...
+
+
 class PublishInterruptedError(Exception):
     """Posting stopped partway. Whatever was posted is already recorded, and
     the rest retries next time."""
@@ -130,6 +136,7 @@ class LetterboxdJob:
         clock: Callable[[], datetime],
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         jitter: Callable[[], float] = random_jitter,
+        decorator: ActivityDecorator | None = None,
     ):
         self._client = client
         self._members = members
@@ -137,6 +144,7 @@ class LetterboxdJob:
         self._clock = clock
         self._sleep = sleep
         self._jitter = jitter
+        self._decorator = decorator
         self._health = MemberHealth(members, clock)
         self._outage = LetterboxdOutage()
         self._limits = RateLimits(clock)
@@ -357,6 +365,8 @@ class LetterboxdJob:
         refuses for good is recorded too, and DMed, so it can't block the job.
         A member's `checked_at` only moves on once all of their Activity is."""
         activities = [Activity(f.username, entry) for f in fetched for entry in f.activity]
+        if activities and self._decorator:
+            activities = await self._decorator.add_to(activities)
         posted: list[Activity] = []
         rejected: list[PostResult] = []
         try:

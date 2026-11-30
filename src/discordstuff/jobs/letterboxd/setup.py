@@ -1,6 +1,7 @@
 """Builds the Letterboxd job and registers its commands. Called from main only
 when `letterboxd` is an Enabled job, so with it off nothing here runs."""
 
+import logging
 from datetime import UTC, datetime
 
 import asyncpg
@@ -13,11 +14,15 @@ from discordstuff.jobs.letterboxd.discord.commands import (
 )
 from discordstuff.jobs.letterboxd.discord.publisher import DiscordActivityPublisher
 from discordstuff.jobs.letterboxd.job import LetterboxdJob
+from discordstuff.jobs.letterboxd.second_opinion.film_ratings import FilmRatingsClient
+from discordstuff.jobs.letterboxd.second_opinion.opinions import SecondOpinions
 from discordstuff.notifications.base import Notifier
 from discordstuff.notifications.discord.client import DiscordClient
 from discordstuff.repository.letterboxd.followed_members import FollowedMemberRepository
 from discordstuff.repository.letterboxd.subscribers import LetterboxdSubscriberRepository
 from discordstuff.scheduler import ScheduledJob
+
+logger = logging.getLogger(__name__)
 
 
 def utc_now() -> datetime:
@@ -30,6 +35,8 @@ def build_letterboxd_job(
     """Must run before the Discord client starts, so its commands are in the
     tree when it syncs."""
     letterboxd_subscribers = LetterboxdSubscriberRepository(pool)
+    if not config.omdb_api_key:
+        logger.info("OMDB_API_KEY not set: second opinions show Letterboxd's average only")
     publisher = DiscordActivityPublisher(
         discord_client, config.discord_channel_id, letterboxd_subscribers
     )
@@ -38,6 +45,7 @@ def build_letterboxd_job(
         members=FollowedMemberRepository(pool),
         publisher=publisher,
         clock=utc_now,
+        decorator=SecondOpinions(FilmRatingsClient(config.omdb_api_key)),
     )
     register_letterboxd_commands(
         discord_client.tree,

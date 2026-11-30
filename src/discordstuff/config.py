@@ -15,6 +15,9 @@ class Config:
     alert_list: frozenset[int]
     is_dev: bool
     letterboxd_interval_seconds: int = DEFAULT_LETTERBOXD_INTERVAL_SECONDS
+    # Optional: adds IMDb, Rotten Tomatoes and Metacritic to Letterboxd second
+    # opinions. Without it they show Letterboxd's average only.
+    omdb_api_key: str | None = None
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -37,6 +40,7 @@ class Config:
                     "LETTERBOXD_INTERVAL_SECONDS", str(DEFAULT_LETTERBOXD_INTERVAL_SECONDS)
                 ),
             ),
+            omdb_api_key=os.environ.get("OMDB_API_KEY", "").strip() or None,
         )
 
 

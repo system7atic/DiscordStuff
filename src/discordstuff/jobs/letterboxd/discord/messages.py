@@ -8,7 +8,7 @@ from typing import Any
 
 import discord
 
-from discordstuff.jobs.letterboxd.models import Activity
+from discordstuff.jobs.letterboxd.models import Activity, FilmRatings, SecondOpinion
 
 EMBED_COLOUR = discord.Color.from_rgb(0, 224, 84)  # Letterboxd green
 HEADER = "**New Letterboxd activity**"
@@ -45,7 +45,41 @@ def _title(activity: Activity) -> str:
 def _description(activity: Activity) -> str:
     watched = activity.entry.watched_date
     kind = activity.kind.value
-    return f"{kind} · {_format_date(watched)}" if watched else kind
+    line = f"{kind} · {_format_date(watched)}" if watched else kind
+    if activity.second_opinion:
+        return f"{line}\n\n*{activity.second_opinion.remark}*"
+    return line
+
+
+def _site_scores(ratings: FilmRatings) -> list[str]:
+    scores = [
+        f"Letterboxd {ratings.letterboxd:.1f}/5" if ratings.letterboxd is not None else None,
+        f"IMDb {ratings.imdb:.1f}/10" if ratings.imdb is not None else None,
+        (
+            f"Rotten Tomatoes {ratings.rotten_tomatoes}%"
+            if ratings.rotten_tomatoes is not None
+            else None
+        ),
+        f"Metacritic {ratings.metacritic}/100" if ratings.metacritic is not None else None,
+    ]
+    return [score for score in scores if score is not None]
+
+
+def _add_second_opinion(embed: discord.Embed, opinion: SecondOpinion) -> None:
+    """What everyone else thought, as a field: their average out of 5 in stars,
+    then each site's own score."""
+    consensus = opinion.ratings.consensus
+    scores = _site_scores(opinion.ratings)
+    if consensus is None:
+        embed.add_field(name="Everyone else", value="Nobody else has rated it yet.", inline=False)
+        return
+    # To the nearest half star, at least a half, so a panned film still shows one.
+    stars = _stars(max(round(consensus * 2) / 2, 0.5))
+    embed.add_field(
+        name=f"Everyone else: {stars} ({consensus:.1f}/5)",
+        value=" · ".join(scores),
+        inline=False,
+    )
 
 
 def build_activity_embed(activity: Activity) -> discord.Embed:
@@ -62,6 +96,8 @@ def build_activity_embed(activity: Activity) -> discord.Embed:
     embed.set_author(name=_shorten(entry.member_name, MAX_AUTHOR_LENGTH))
     if entry.poster_url:
         embed.set_thumbnail(url=entry.poster_url)
+    if activity.second_opinion:
+        _add_second_opinion(embed, activity.second_opinion)
     if entry.rating:
         embed.set_footer(text=_stars(entry.rating))
     return embed

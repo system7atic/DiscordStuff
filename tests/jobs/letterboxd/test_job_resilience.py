@@ -1,6 +1,7 @@
 """How the Letterboxd job copes with partial posts, posts Discord refuses, a
 Letterboxd-wide outage, bulk logging, and entries sliding back into the feed."""
 
+from dataclasses import replace
 from datetime import timedelta
 
 import pytest
@@ -8,6 +9,7 @@ import pytest
 from discordstuff.jobs.letterboxd.client import FeedUnavailableError
 from discordstuff.jobs.letterboxd.dedupe import FEED_LAG_ALLOWANCE, MAX_ACTIVITY_PER_MEMBER
 from discordstuff.jobs.letterboxd.job import PublishInterruptedError
+from discordstuff.jobs.letterboxd.models import FilmRatings, SecondOpinion
 from discordstuff.jobs.letterboxd.outcomes import RefreshOutcome, RefreshStatus
 from tests.jobs.letterboxd.fakes import T0, entry
 from tests.jobs.letterboxd.test_job import AFTER_SEED, Harness
@@ -186,3 +188,24 @@ async def test_a_bulk_log_posts_only_the_newest_and_never_the_rest(harness):
 
     [post] = harness.posted()
     assert sorted(entry_id for _, entry_id in post) == list(range(2, count))
+
+
+# Second opinions
+
+
+class MarkingDecorator:
+    async def add_to(self, activities):
+        return [replace(a, second_opinion=SecondOpinion("x", FilmRatings())) for a in activities]
+
+
+async def test_the_decorator_dresses_activity_before_posting_without_changing_dedupe(harness):
+    harness.job._decorator = MarkingDecorator()
+    await harness.follow("alex")
+    harness.feeds.feeds["alex"] = [entry(1)]
+
+    await harness.poll()
+    await harness.poll()
+
+    [[activity]] = harness.publisher.posts
+    assert activity.second_opinion is not None
+    assert harness.members.seen["alex"] == {1: False}

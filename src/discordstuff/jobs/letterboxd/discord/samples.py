@@ -3,7 +3,12 @@ without waiting for a real diary entry or pinging anyone."""
 
 from datetime import UTC, date, datetime, timedelta
 
-from discordstuff.jobs.letterboxd.models import Activity, FeedEntry
+from discordstuff.jobs.letterboxd.models import Activity, FeedEntry, FilmRatings, SecondOpinion
+from discordstuff.jobs.letterboxd.second_opinion.remarks import (
+    GENERAL_REMARKS,
+    LOW_CONSENSUS_REMARKS,
+    NOT_FIVE_REMARKS,
+)
 
 _POSTER_URL = (
     "https://a.ltrbxd.com/resized/sm/upload/tq/6c/uw/7r/"
@@ -54,4 +59,31 @@ def sample_activities() -> list[Activity]:
     return [
         *(Activity("alexexample", entry) for entry in alex),
         *(Activity("samsample", entry) for entry in sam),
+        *_second_opinion_samples(),
+    ]
+
+
+def _second_opinion_samples() -> list[Activity]:
+    """Cards from a member who rates everything five stars, with made-up
+    ratings from everyone else (no site is asked)."""
+    name = "Five Star Sample"
+    return [
+        Activity(
+            "fivestarsample",
+            _entry(200, name, "Second Opinion Example", rating=5.0),
+            SecondOpinion(
+                GENERAL_REMARKS[0],
+                FilmRatings(letterboxd=3.4, imdb=6.9, rotten_tomatoes=71, metacritic=62),
+            ),
+        ),
+        Activity(
+            "fivestarsample",
+            _entry(201, name, "Panned Example", rating=5.0),
+            SecondOpinion(LOW_CONSENSUS_REMARKS[0], FilmRatings(letterboxd=1.9, imdb=4.1)),
+        ),
+        Activity(
+            "fivestarsample",
+            _entry(202, name, "Not Five Stars Example", rating=4.0),
+            SecondOpinion(NOT_FIVE_REMARKS[0], FilmRatings()),
+        ),
     ]
