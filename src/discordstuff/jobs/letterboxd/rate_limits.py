@@ -11,7 +11,20 @@ logger = logging.getLogger(__name__)
 # so it's set well above anything a person would do.
 MAX_REFRESHES_PER_WINDOW = 100
 REFRESH_WINDOW = timedelta(minutes=1)
-REFRESH_WINDOW_WORDING = "a minute"
+SECONDS_PER_MINUTE = 60
+
+
+def describe_window(window: timedelta) -> str:
+    """How a reply words the window, e.g. "a minute" or "every 90 seconds"."""
+    seconds = int(window.total_seconds())
+    if seconds % SECONDS_PER_MINUTE:
+        return f"every {seconds} seconds"
+    minutes = seconds // SECONDS_PER_MINUTE
+    return "a minute" if minutes == 1 else f"every {minutes} minutes"
+
+
+# Derived, so changing the window can't leave the reply saying the old one.
+REFRESH_WINDOW_WORDING = describe_window(REFRESH_WINDOW)
 
 
 def _whole_seconds(delta: timedelta) -> int:

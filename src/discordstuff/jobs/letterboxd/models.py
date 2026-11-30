@@ -56,27 +56,47 @@ class ActivityKind(Enum):
     REVIEWED = "Reviewed"
 
 
+# Each site's scale: the most its score can be.
+LETTERBOXD_SCALE = 5
+IMDB_SCALE = 10
+PERCENT_SCALE = 100  # Rotten Tomatoes
+METACRITIC_SCALE = 100
+
+
+def _out_of_5(score: float | None, scale: int) -> float | None:
+    return score * LETTERBOXD_SCALE / scale if score is not None else None
+
+
 @dataclass(frozen=True)
 class FilmRatings:
-    """What everyone else rated a film, each on its own site's scale. Any can be
-    missing: a new film may have too few ratings for Letterboxd to show an
-    average, and IMDb's sites are only asked when an OMDb key is configured."""
+    """What everyone else rated a film, each on its own site's scale, plus its
+    IMDb ID for linking. Any can be missing: a new film may have too few
+    ratings for Letterboxd to show an average, and IMDb, Rotten Tomatoes and
+    Metacritic come from OMDb, which is only asked when a key is configured."""
 
-    letterboxd: float | None = None  # out of 5
-    imdb: float | None = None  # out of 10
+    letterboxd: float | None = None  # out of LETTERBOXD_SCALE
+    imdb: float | None = None  # out of IMDB_SCALE
     rotten_tomatoes: int | None = None  # percent
-    metacritic: int | None = None  # out of 100
+    metacritic: int | None = None  # out of METACRITIC_SCALE
+    imdb_id: str | None = None  # e.g. tt13238346
+
+    @property
+    def imdb_url(self) -> str | None:
+        return f"https://www.imdb.com/title/{self.imdb_id}/" if self.imdb_id else None
 
     @property
     def consensus(self) -> float | None:
-        """The plain mean of every available score, each converted to out of 5."""
+        """The plain mean of the Letterboxd, IMDb and Metacritic scores, each
+        converted to out of 5. Not shown on the card; it picks the remark.
+        Rotten Tomatoes is left out: its Tomatometer is the share of critics
+        who were positive, not how good they thought the film was, so it isn't
+        a rating to average."""
         scores = [
             score
             for score in (
                 self.letterboxd,
-                self.imdb / 2 if self.imdb is not None else None,
-                self.rotten_tomatoes / 20 if self.rotten_tomatoes is not None else None,
-                self.metacritic / 20 if self.metacritic is not None else None,
+                _out_of_5(self.imdb, IMDB_SCALE),
+                _out_of_5(self.metacritic, METACRITIC_SCALE),
             )
             if score is not None
         ]

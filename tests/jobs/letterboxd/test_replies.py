@@ -80,3 +80,13 @@ def test_follow_and_profile_share_the_invalid_username_reply():
     reply = follow_reply(FollowOutcome(FollowStatus.INVALID_USERNAME, "dave vis"))
 
     assert reply == INVALID_USERNAME_REPLY
+
+
+def test_the_refresh_window_wording_follows_the_window():
+    from datetime import timedelta
+
+    from discordstuff.jobs.letterboxd.rate_limits import describe_window
+
+    assert describe_window(timedelta(minutes=1)) == "a minute"
+    assert describe_window(timedelta(minutes=5)) == "every 5 minutes"
+    assert describe_window(timedelta(seconds=90)) == "every 90 seconds"

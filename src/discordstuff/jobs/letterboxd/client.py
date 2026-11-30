@@ -41,7 +41,7 @@ class FeedUnavailableError(LetterboxdFeedError):
     that isn't a readable feed."""
 
 
-def _retry_after_seconds(response: httpx.Response) -> int:
+def retry_after_seconds(response: httpx.Response) -> int:
     raw = response.headers.get("Retry-After", "").strip()
     seconds = int(raw) if raw.isdigit() else DEFAULT_RETRY_AFTER_SECONDS
     return min(seconds, MAX_RETRY_AFTER_SECONDS)
@@ -51,7 +51,7 @@ def _raise_for_status(response: httpx.Response) -> None:
     if response.status_code == httpx.codes.NOT_FOUND:
         raise MemberNotFoundError("Letterboxd returned 404")
     if response.status_code == httpx.codes.TOO_MANY_REQUESTS:
-        raise RateLimitedError(_retry_after_seconds(response))
+        raise RateLimitedError(retry_after_seconds(response))
     if response.status_code != httpx.codes.OK:
         raise FeedUnavailableError(f"Letterboxd returned HTTP {response.status_code}")
 

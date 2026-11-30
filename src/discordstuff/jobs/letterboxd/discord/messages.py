@@ -51,10 +51,19 @@ def _description(activity: Activity) -> str:
     return line
 
 
-def _site_scores(ratings: FilmRatings) -> list[str]:
-    scores = [
+def _imdb_line(ratings: FilmRatings) -> str | None:
+    """Linked to the film's IMDb page when its ID is known, so it's there to
+    click even when OMDb has no score (or no key is configured)."""
+    label = f"IMDb {ratings.imdb:.1f}/10" if ratings.imdb is not None else "IMDb"
+    if ratings.imdb_url:
+        return f"[{label}]({ratings.imdb_url})"
+    return label if ratings.imdb is not None else None
+
+
+def _site_lines(ratings: FilmRatings) -> list[str]:
+    lines = [
         f"Letterboxd {ratings.letterboxd:.1f}/5" if ratings.letterboxd is not None else None,
-        f"IMDb {ratings.imdb:.1f}/10" if ratings.imdb is not None else None,
+        _imdb_line(ratings),
         (
             f"Rotten Tomatoes {ratings.rotten_tomatoes}%"
             if ratings.rotten_tomatoes is not None
@@ -62,22 +71,16 @@ def _site_scores(ratings: FilmRatings) -> list[str]:
         ),
         f"Metacritic {ratings.metacritic}/100" if ratings.metacritic is not None else None,
     ]
-    return [score for score in scores if score is not None]
+    return [line for line in lines if line is not None]
 
 
 def _add_second_opinion(embed: discord.Embed, opinion: SecondOpinion) -> None:
-    """What everyone else thought, as a field: their average out of 5 in stars,
-    then each site's own score."""
-    consensus = opinion.ratings.consensus
-    scores = _site_scores(opinion.ratings)
-    if consensus is None:
-        embed.add_field(name="Everyone else", value="Nobody else has rated it yet.", inline=False)
-        return
-    # To the nearest half star, at least a half, so a panned film still shows one.
-    stars = _stars(max(round(consensus * 2) / 2, 0.5))
+    """What everyone else thought, as a field: each site's own score on its own
+    line, with IMDb linked."""
+    lines = _site_lines(opinion.ratings)
     embed.add_field(
-        name=f"Everyone else: {stars} ({consensus:.1f}/5)",
-        value=" · ".join(scores),
+        name="Everyone else",
+        value="\n".join(lines) if lines else "Nobody else has rated it yet.",
         inline=False,
     )
 

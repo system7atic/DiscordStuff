@@ -10,7 +10,11 @@ logger = logging.getLogger(__name__)
 
 _NAMESPACES = {"letterboxd": "https://letterboxd.com", "dc": "http://purl.org/dc/elements/1.1/"}
 # Only `watch` and `review` guids are Diary entries; lists and anything else are ignored.
-_GUID_PATTERN = re.compile(r"^letterboxd-(?P<kind>watch|review)-(?P<entry_id>\d+)$")
+_GUID_PATTERN = re.compile(r"^letterboxd-(?P<kind>[a-z]+)-(?P<entry_id>\d+)$")
+# Only these guid kinds are Diary entries. Lists are known and ignored; any
+# other kind, or a guid in another shape, is unrecognised.
+_DIARY_KINDS = frozenset({"watch", "review"})
+_IGNORED_KINDS = frozenset({"list"})
 _POSTER_PATTERN = re.compile(r'<img[^>]+src="(?P<url>[^"]+)"')
 # Discord rejects a whole message over one bad embed URL, so only plain web
 # links within its length limit are passed on.
@@ -57,9 +61,10 @@ def _poster_url(item: ET.Element) -> str | None:
     return poster["url"] if poster and _is_web_url(poster["url"]) else None
 
 
-def _diary_guid(item: ET.Element) -> re.Match[str] | None:
-    """The guid's parts if the item is a Diary entry, None for lists and the like."""
-    return _GUID_PATTERN.match(_optional_text(item, "guid") or "")
+def _guid(item: ET.Element) -> tuple[str, re.Match[str] | None]:
+    """The raw guid, and its parts if it's in the shape Letterboxd uses."""
+    raw = _optional_text(item, "guid") or ""
+    return raw, _GUID_PATTERN.match(raw)
 
 
 def _parse_entry(item: ET.Element, guid: re.Match[str]) -> FeedEntry:
@@ -88,14 +93,20 @@ class FeedParseError(Exception):
 
 
 def _parse_items(items: list[ET.Element]) -> list[FeedEntry]:
-    """Skips a Diary entry that can't be read, so one odd item doesn't stop the
-    member's other Activity. If none can be read, the format has probably
-    changed, which must fail loudly rather than look like an empty feed."""
+    """Skips a Diary entry that can't be read, and an item it doesn't recognise,
+    so one odd item doesn't stop the member's other Activity. If nothing but
+    lists can be read, the format has probably changed (a renamed guid, say),
+    which must fail loudly rather than look like an empty feed."""
     entries: list[FeedEntry] = []
     errors: list[str] = []
     for item in items:
-        guid = _diary_guid(item)
-        if guid is None:
+        raw, guid = _guid(item)
+        if guid is not None and guid["kind"] in _IGNORED_KINDS:
+            continue
+        if guid is None or guid["kind"] not in _DIARY_KINDS:
+            # Logged at debug: a new kind alongside readable entries is harmless.
+            logger.debug("Skipping unrecognised Letterboxd feed item %r", raw)
+            errors.append(f"unrecognised guid {raw[:60]!r}")
             continue
         try:
             entries.append(_parse_entry(item, guid))
@@ -103,7 +114,9 @@ def _parse_items(items: list[ET.Element]) -> list[FeedEntry]:
             logger.warning("Skipping unreadable Letterboxd Diary entry %s: %s", guid[0], exc)
             errors.append(f"{guid[0]}: {exc}")
     if errors and not entries:
-        raise FeedParseError(f"no Diary entry could be read ({len(errors)} failed): {errors[0]}")
+        raise FeedParseError(
+            f"no Diary entry could be read ({len(errors)} items failed): {errors[0]}"
+        )
     return entries
 
 

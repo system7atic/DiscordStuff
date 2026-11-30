@@ -6,10 +6,12 @@ from dataclasses import replace
 import httpx
 import pytest
 
+from discordstuff.jobs.letterboxd.client import RateLimitedError
 from discordstuff.jobs.letterboxd.discord.messages import build_activity_embed
 from discordstuff.jobs.letterboxd.models import Activity, FilmRatings, SecondOpinion
 from discordstuff.jobs.letterboxd.second_opinion import remarks
 from discordstuff.jobs.letterboxd.second_opinion.film_ratings import (
+    FilmPage,
     FilmRatingsClient,
     film_slug,
     parse_film_page,
@@ -69,11 +71,11 @@ def test_the_film_slug_comes_from_the_diary_entry_link_including_repeat_viewings
 
 
 def test_a_film_page_gives_the_letterboxd_average_and_imdb_id():
-    assert parse_film_page(FILM_PAGE) == (3.91, "tt13238346")
+    assert parse_film_page(FILM_PAGE) == FilmPage(letterboxd_average=3.91, imdb_id="tt13238346")
 
 
 def test_a_film_too_new_for_an_average_has_none():
-    assert parse_film_page("<html>no ratings yet</html>") == (None, None)
+    assert parse_film_page("<html>no ratings yet</html>") == FilmPage(None, None)
 
 
 def test_omdb_gives_imdb_rotten_tomatoes_and_metacritic():
@@ -94,11 +96,17 @@ def test_omdb_without_usable_scores_gives_nothing(body):
 
 
 def test_the_consensus_averages_every_available_score_out_of_5():
-    ratings = FilmRatings(letterboxd=4.0, imdb=7.0, rotten_tomatoes=80, metacritic=60)
+    ratings = FilmRatings(letterboxd=4.0, imdb=7.0, metacritic=60)
 
-    assert ratings.consensus == pytest.approx((4.0 + 3.5 + 4.0 + 3.0) / 4)
+    assert ratings.consensus == pytest.approx((4.0 + 3.5 + 3.0) / 3)
     assert FilmRatings(letterboxd=2.5).consensus == 2.5
     assert FilmRatings().consensus is None
+
+
+def test_rotten_tomatoes_is_shown_but_left_out_of_the_consensus():
+    # The Tomatometer is the share of positive critics, not a rating.
+    assert FilmRatings(letterboxd=3.0, rotten_tomatoes=100).consensus == 3.0
+    assert FilmRatings(rotten_tomatoes=95).consensus is None
 
 
 def _client(omdb_api_key: str | None, film_status: int = 200, omdb_status: int = 200):
@@ -118,7 +126,9 @@ async def test_the_client_combines_letterboxd_and_omdb():
 
     ratings = await client.ratings_for(LINK)
 
-    assert ratings == FilmRatings(letterboxd=3.91, imdb=7.8, rotten_tomatoes=95, metacritic=94)
+    assert ratings == FilmRatings(
+        letterboxd=3.91, imdb=7.8, rotten_tomatoes=95, metacritic=94, imdb_id="tt13238346"
+    )
     assert str(requests[0].url) == "https://letterboxd.com/film/past-lives/"
     assert requests[1].url.params["i"] == "tt13238346"
 
@@ -126,13 +136,13 @@ async def test_the_client_combines_letterboxd_and_omdb():
 async def test_without_an_omdb_key_only_letterboxd_is_asked():
     client, requests = _client(None)
 
-    assert await client.ratings_for(LINK) == FilmRatings(letterboxd=3.91)
+    assert await client.ratings_for(LINK) == FilmRatings(letterboxd=3.91, imdb_id="tt13238346")
     assert len(requests) == 1
 
 
 async def test_a_failing_site_only_leaves_its_own_score_out():
     client, _ = _client("bad key", omdb_status=401)
-    assert await client.ratings_for(LINK) == FilmRatings(letterboxd=3.91)
+    assert await client.ratings_for(LINK) == FilmRatings(letterboxd=3.91, imdb_id="tt13238346")
 
     client, requests = _client("key", film_status=503)
     assert await client.ratings_for(LINK) == FilmRatings()
@@ -209,18 +219,25 @@ async def test_a_lookup_that_blows_up_still_gives_a_remark_and_never_raises():
 # The card
 
 
-def test_the_card_shows_the_remark_and_what_everyone_else_thought():
+def test_the_card_shows_the_remark_and_each_sites_score_on_its_own_line():
     opinion = SecondOpinion(
         "Five stars. Shocking absolutely no one.",
-        FilmRatings(letterboxd=3.91, imdb=7.8, rotten_tomatoes=95, metacritic=94),
+        FilmRatings(
+            letterboxd=3.91, imdb=7.8, rotten_tomatoes=95, metacritic=94, imdb_id="tt13238346"
+        ),
     )
 
     embed = build_activity_embed(replace(_five_star(), second_opinion=opinion))
 
     assert embed.description == "Watched\n\n*Five stars. Shocking absolutely no one.*"
     [field] = embed.fields
-    assert field.name == "Everyone else: ★★★★½ (4.3/5)"
-    assert field.value == "Letterboxd 3.9/5 · IMDb 7.8/10 · Rotten Tomatoes 95% · Metacritic 94/100"
+    assert field.name == "Everyone else"
+    assert field.value == (
+        "Letterboxd 3.9/5\n"
+        "[IMDb 7.8/10](https://www.imdb.com/title/tt13238346/)\n"
+        "Rotten Tomatoes 95%\n"
+        "Metacritic 94/100"
+    )
     assert embed.footer.text == "★★★★★"
 
 
@@ -234,3 +251,75 @@ def test_with_no_ratings_anywhere_the_card_says_so():
 
 def test_a_card_without_a_second_opinion_has_no_extra_field():
     assert build_activity_embed(_five_star()).fields == []
+
+
+def test_the_imdb_line_links_to_the_film_even_without_a_score():
+    opinion = SecondOpinion("x", FilmRatings(letterboxd=3.0, imdb_id="tt13238346"))
+
+    [field] = build_activity_embed(replace(_five_star(), second_opinion=opinion)).fields
+
+    assert field.value == "Letterboxd 3.0/5\n[IMDb](https://www.imdb.com/title/tt13238346/)"
+
+
+def test_a_rotten_tomatoes_only_score_is_still_shown():
+    opinion = SecondOpinion("x", FilmRatings(rotten_tomatoes=88))
+
+    [field] = build_activity_embed(replace(_five_star(), second_opinion=opinion)).fields
+
+    assert field.value == "Rotten Tomatoes 88%"
+
+
+def test_only_the_films_own_rating_and_imdb_button_are_read():
+    page = """
+    <a href="https://www.imdb.com/title/tt0000001/">a link in someone's review</a>
+    <script>{"review":{"reviewRating":{"ratingValue":1}}}</script>
+    <a href="http://www.imdb.com/title/tt0000002/maindetails" class="micro-button track-event"
+       data-track-action="IMDb" target="_blank" >IMDb</a>
+    <script>{"aggregateRating":{"bestRating":5,"reviewCount":9,"ratingValue":3.4}}</script>
+    """
+
+    assert parse_film_page(page) == FilmPage(letterboxd_average=3.4, imdb_id="tt0000002")
+
+
+def test_a_film_page_without_an_imdb_button_has_no_imdb_id_even_with_other_links():
+    page = '<a href="https://www.imdb.com/title/tt0000001/">elsewhere</a>'
+
+    assert parse_film_page(page).imdb_id is None
+
+
+@pytest.mark.parametrize(
+    ("ratings", "expected"),
+    [
+        ([{"Source": "Internet Movie Database", "Value": "78/100"}], FilmRatings()),
+        ([{"Source": "Internet Movie Database", "Value": "11.2/10"}], FilmRatings()),
+        ([{"Source": "Metacritic", "Value": "7/10"}], FilmRatings()),
+        ([{"Source": "Rotten Tomatoes", "Value": "140%"}], FilmRatings()),
+    ],
+    ids=["imdb-on-the-wrong-scale", "imdb-out-of-range", "metacritic-wrong-scale", "rt-over-100"],
+)
+def test_omdb_scores_on_the_wrong_scale_or_out_of_range_are_dropped(ratings, expected):
+    assert parse_omdb(json.dumps({"Response": "True", "Ratings": ratings})) == expected
+
+
+def test_an_out_of_range_letterboxd_average_is_dropped():
+    page = '{"aggregateRating":{"ratingValue":7.5}}'
+
+    assert parse_film_page(page).letterboxd_average is None
+
+
+async def test_a_429_from_a_film_page_is_raised_so_the_job_backs_off():
+    def handle(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(429, headers={"Retry-After": "90"})
+
+    client = FilmRatingsClient("key", transport=httpx.MockTransport(handle))
+
+    with pytest.raises(RateLimitedError) as raised:
+        await client.ratings_for(LINK)
+    assert raised.value.retry_after_seconds == 90
+
+
+async def test_second_opinions_pass_a_429_up_rather_than_swallowing_it():
+    opinions = SecondOpinions(FixedRatings(RateLimitedError(30)), random.Random(1))
+
+    with pytest.raises(RateLimitedError):
+        await opinions.add_to([_five_star()])

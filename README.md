@@ -96,9 +96,9 @@ Posts new diary activity from a server-wide list of followed Letterboxd members:
 - `/letterboxd-user` links anyone's Letterboxd profile, followed or not, which Discord shows as a preview.
 - `/test-letterboxd` (dev only) previews the card layout with fabricated data.
 
-Easter egg: some members rate everything five stars, which says nothing about the film. Their cards get a second opinion: a snarky remark (shuffled so none repeats until all have been used) and what everyone else rated it, from Letterboxd's average plus IMDb, Rotten Tomatoes and Metacritic via OMDb when `OMDB_API_KEY` is set. The members are listed in `SECOND_OPINION_MEMBERS` and the remarks live in `jobs/letterboxd/second_opinion/remarks.py`. A lookup that fails only costs the card its second opinion, never the post.
+Easter egg: some members rate everything five stars, which says nothing about the film. Their cards get a second opinion: a snarky remark (shuffled so none repeats until all have been used) and what everyone else rated it, one site per line: Letterboxd's average, a link to the film's IMDb page, and IMDb, Rotten Tomatoes and Metacritic scores via OMDb when `OMDB_API_KEY` is set. Lookups are skipped while Letterboxd has asked the bot to slow down, and are dropped after 30 seconds. The members are listed in `SECOND_OPINION_MEMBERS` and the remarks live in `jobs/letterboxd/second_opinion/remarks.py`. A lookup that fails only costs the card its second opinion, never the post.
 
-Feed failures are DMed to `ALERT_LIST`: once when a member's feed returns 404, and once after 3 failed polls in a row, with a follow-up when it recovers. If Letterboxd fails for everyone at once, that's one "Letterboxd is unreachable" DM rather than one per member. A post Discord refuses outright is skipped and DMed rather than retried forever.
+Feed failures are DMed to `ALERT_LIST`: once when a member's feed returns 404, and once after 3 failed polls in a row, with a follow-up when it recovers. Every member is polled every cycle, so one broken feed never stops the rest. If every fetch in a cycle fails, that's one "Letterboxd is failing for every member" DM rather than one per member. A post Discord refuses outright is skipped and DMed rather than retried forever.
 
 ## Development
 

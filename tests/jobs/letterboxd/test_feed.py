@@ -106,3 +106,25 @@ def test_a_poster_that_is_not_a_web_url_is_dropped():
     [entry] = parse_feed(feed(item))
 
     assert entry.poster_url is None
+
+
+def test_a_renamed_guid_format_fails_loudly_rather_than_looking_like_an_empty_feed():
+    renamed = [
+        diary_item(entry_id=n).replace(f"letterboxd-watch-{n}", f"letterboxd-diary-{n}")
+        for n in (1001, 1002)
+    ]
+
+    with pytest.raises(FeedParseError, match="unrecognised guid"):
+        parse_feed(feed(list_item(), *renamed))
+
+
+def test_an_unrecognised_item_alongside_readable_entries_is_ignored():
+    odd = diary_item(entry_id=1001).replace("letterboxd-watch-1001", "letterboxd-story-1001")
+
+    entries = parse_feed(feed(odd, diary_item(entry_id=1002)))
+
+    assert [entry.entry_id for entry in entries] == [1002]
+
+
+def test_a_feed_of_only_lists_is_a_valid_empty_feed():
+    assert parse_feed(feed(list_item())) == []

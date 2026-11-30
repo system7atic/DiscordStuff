@@ -73,13 +73,22 @@ def _second_opinion_samples() -> list[Activity]:
             _entry(200, name, "Second Opinion Example", rating=5.0),
             SecondOpinion(
                 GENERAL_REMARKS[0],
-                FilmRatings(letterboxd=3.4, imdb=6.9, rotten_tomatoes=71, metacritic=62),
+                FilmRatings(
+                    letterboxd=3.4,
+                    imdb=6.9,
+                    rotten_tomatoes=71,
+                    metacritic=62,
+                    imdb_id="tt0000001",
+                ),
             ),
         ),
         Activity(
             "fivestarsample",
             _entry(201, name, "Panned Example", rating=5.0),
-            SecondOpinion(LOW_CONSENSUS_REMARKS[0], FilmRatings(letterboxd=1.9, imdb=4.1)),
+            SecondOpinion(
+                LOW_CONSENSUS_REMARKS[0],
+                FilmRatings(letterboxd=1.9, imdb_id="tt0000002"),
+            ),
         ),
         Activity(
             "fivestarsample",

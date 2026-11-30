@@ -1,12 +1,18 @@
 """How the Letterboxd job copes with partial posts, posts Discord refuses, a
 Letterboxd-wide outage, bulk logging, and entries sliding back into the feed."""
 
+import asyncio
 from dataclasses import replace
 from datetime import timedelta
 
 import pytest
 
-from discordstuff.jobs.letterboxd.client import FeedUnavailableError
+from discordstuff.jobs.letterboxd import posting
+from discordstuff.jobs.letterboxd.client import (
+    FeedUnavailableError,
+    MemberNotFoundError,
+    RateLimitedError,
+)
 from discordstuff.jobs.letterboxd.dedupe import FEED_LAG_ALLOWANCE, MAX_ACTIVITY_PER_MEMBER
 from discordstuff.jobs.letterboxd.job import PublishInterruptedError
 from discordstuff.jobs.letterboxd.models import FilmRatings, SecondOpinion
@@ -89,7 +95,7 @@ async def _follow_four(harness: Harness) -> None:
     harness.feeds.requested.clear()
 
 
-async def test_an_outage_stops_the_cycle_and_dms_once_for_the_site_not_per_member(harness):
+async def test_an_outage_dms_once_for_the_site_and_counts_nothing_per_member(harness):
     await _follow_four(harness)
     for username in ("alex", "bea", "cal", "dee"):
         harness.feeds.feeds[username] = FeedUnavailableError("Letterboxd returned HTTP 403")
@@ -97,8 +103,8 @@ async def test_an_outage_stops_the_cycle_and_dms_once_for_the_site_not_per_membe
     for _ in range(5):
         await harness.poll()
 
-    assert harness.feeds.requested == ["alex", "bea", "cal"] * 5
-    assert _titles(harness) == ["Letterboxd is unreachable"]
+    assert harness.feeds.requested == ["alex", "bea", "cal", "dee"] * 5
+    assert _titles(harness) == ["Letterboxd is failing for every member"]
     assert "HTTP 403" in harness.notifier.errors[0].body
     for member in await harness.members.list_all():
         assert member.consecutive_failures == 0
@@ -116,7 +122,10 @@ async def test_the_first_poll_after_an_outage_sends_one_recovery_dm(harness):
     await harness.poll()
     await harness.poll()
 
-    assert _titles(harness) == ["Letterboxd is unreachable", "Letterboxd is reachable again"]
+    assert _titles(harness) == [
+        "Letterboxd is failing for every member",
+        "Letterboxd feeds are working again",
+    ]
 
 
 async def test_failures_after_a_successful_fetch_count_against_each_member(harness):
@@ -198,8 +207,8 @@ class MarkingDecorator:
         return [replace(a, second_opinion=SecondOpinion("x", FilmRatings())) for a in activities]
 
 
-async def test_the_decorator_dresses_activity_before_posting_without_changing_dedupe(harness):
-    harness.job._decorator = MarkingDecorator()
+async def test_the_decorator_dresses_activity_before_posting_without_changing_dedupe():
+    harness = Harness(decorator=MarkingDecorator())
     await harness.follow("alex")
     harness.feeds.feeds["alex"] = [entry(1)]
 
@@ -209,3 +218,106 @@ async def test_the_decorator_dresses_activity_before_posting_without_changing_de
     [[activity]] = harness.publisher.posts
     assert activity.second_opinion is not None
     assert harness.members.seen["alex"] == {1: False}
+
+
+class SlowDecorator:
+    async def add_to(self, activities):
+        await asyncio.sleep(3600)
+        return activities
+
+
+class RateLimitedDecorator:
+    async def add_to(self, activities):
+        raise RateLimitedError(retry_after_seconds=120)
+
+
+class CountingDecorator(MarkingDecorator):
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def add_to(self, activities):
+        self.calls += 1
+        return await super().add_to(activities)
+
+
+async def test_slow_second_opinions_are_dropped_so_the_activity_still_posts(monkeypatch):
+    monkeypatch.setattr(posting, "DECORATION_DEADLINE_SECONDS", 0.01)
+    harness = Harness(decorator=SlowDecorator())
+    await harness.follow("alex")
+    harness.feeds.feeds["alex"] = [entry(1)]
+
+    await harness.poll()
+
+    [[activity]] = harness.publisher.posts
+    assert activity.second_opinion is None
+
+
+async def test_a_429_from_second_opinions_backs_the_whole_job_off_and_still_posts():
+    harness = Harness(decorator=RateLimitedDecorator())
+    await harness.follow("alex")
+    harness.feeds.feeds["alex"] = [entry(1)]
+    harness.feeds.requested.clear()
+
+    await harness.poll()
+    await harness.poll()  # inside the 120s back-off: fetches nothing
+
+    assert harness.posted() == [[("alex", 1)]]
+    assert harness.feeds.requested == ["alex"]
+
+
+async def test_second_opinions_are_skipped_when_the_poll_itself_was_rate_limited():
+    decorator = CountingDecorator()
+    harness = Harness(decorator=decorator)
+    await harness.follow("alex")
+    await harness.follow("bea")
+    harness.feeds.feeds["alex"] = [entry(1)]
+    harness.feeds.feeds["bea"] = RateLimitedError(retry_after_seconds=60)
+
+    await harness.poll()
+
+    assert harness.posted() == [[("alex", 1)]]
+    assert decorator.calls == 0
+
+
+async def test_three_broken_feeds_first_in_line_never_stop_the_others_being_polled(harness):
+    for username in ("aaa", "bbb", "ccc", "dee"):
+        await harness.follow(username)
+    for username in ("aaa", "bbb", "ccc"):
+        harness.feeds.feeds[username] = FeedUnavailableError("unreadable feed")
+    harness.feeds.feeds["dee"] = [entry(1, member_name="Dee")]
+
+    for _ in range(3):
+        await harness.poll()
+
+    assert harness.posted() == [[("dee", 1)]]
+    assert _titles(harness) == [
+        "Letterboxd feed for 'aaa' keeps failing",
+        "Letterboxd feed for 'bbb' keeps failing",
+        "Letterboxd feed for 'ccc' keeps failing",
+    ]
+
+
+async def test_a_404_means_letterboxd_answered_so_it_is_not_an_outage(harness):
+    await _follow_four(harness)
+    harness.feeds.feeds["alex"] = MemberNotFoundError("404")
+    for username in ("bea", "cal", "dee"):
+        harness.feeds.feeds[username] = FeedUnavailableError("HTTP 503")
+
+    await harness.poll()
+
+    failures = {m.username: m.consecutive_failures for m in await harness.members.list_all()}
+    assert failures == {"alex": 0, "bea": 1, "cal": 1, "dee": 1}
+    assert "Letterboxd is failing for every member" not in _titles(harness)
+
+
+async def test_a_successful_refresh_ends_an_outage(harness):
+    await _follow_four(harness)
+    for username in ("alex", "bea", "cal", "dee"):
+        harness.feeds.feeds[username] = FeedUnavailableError("timeout")
+    for _ in range(3):
+        await harness.poll()
+
+    harness.feeds.feeds["alex"] = []
+    await harness.refresh("alex")
+
+    assert _titles(harness)[-1] == "Letterboxd feeds are working again"

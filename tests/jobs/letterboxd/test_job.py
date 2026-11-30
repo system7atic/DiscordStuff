@@ -32,7 +32,7 @@ AFTER_SEED = T0 + timedelta(hours=1)
 
 
 class Harness:
-    def __init__(self) -> None:
+    def __init__(self, decorator=None) -> None:
         self.clock = FakeClock()
         self.feeds = FakeFeeds()
         self.members = InMemoryMembers()
@@ -45,6 +45,7 @@ class Harness:
             clock=self.clock,
             sleep=no_sleep,
             jitter=lambda: 0,
+            decorator=decorator,
         )
 
     async def follow(self, username: str, *entries) -> None:

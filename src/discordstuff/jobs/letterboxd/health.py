@@ -106,8 +106,9 @@ class MemberHealth:
 
 
 class LetterboxdOutage:
-    """Letterboxd failing for everyone at once (down, or blocking the bot), as
-    opposed to one member's feed failing. Reported once for the whole site, so
+    """Letterboxd failing for everyone at once (down, blocking the bot, or a
+    format change that breaks every feed), as opposed to one member's feed
+    failing. Reported once for the whole site, so
     10 members don't send 10 DMs. Held in memory: after a restart mid-outage the
     DM can repeat once, and a recovery DM owed from before it is dropped."""
 
@@ -118,7 +119,7 @@ class LetterboxdOutage:
     async def record_failed_cycle(self, exc: LetterboxdFeedError, notifier: Notifier) -> None:
         self._failed_cycles += 1
         logger.warning(
-            "Letterboxd looks unreachable for every member (%d cycles in a row): %s",
+            "Letterboxd failed for every member (%d cycles in a row): %s",
             self._failed_cycles,
             exc,
         )
@@ -127,8 +128,8 @@ class LetterboxdOutage:
         self._alerted = True
         await notifier.send_error(
             Notification(
-                title="Letterboxd is unreachable",
-                body=f"{self._failed_cycles} polls in a row couldn't fetch any member's feed. "
+                title="Letterboxd is failing for every member",
+                body=f"{self._failed_cycles} polls in a row couldn't read any member's feed. "
                 f"Latest: {describe_exception(exc)}",
             )
         )
@@ -138,10 +139,10 @@ class LetterboxdOutage:
         self._failed_cycles = 0
         self._alerted = False
         if was_alerted:
-            logger.info("Letterboxd is reachable again")
+            logger.info("Letterboxd feeds are working again")
             await notifier.send_error(
                 Notification(
-                    title="Letterboxd is reachable again",
-                    body="Feeds are fetching again after the outage reported earlier.",
+                    title="Letterboxd feeds are working again",
+                    body="Feeds are reading again after the outage reported earlier.",
                 )
             )

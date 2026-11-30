@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 from typing import Protocol
 
+from discordstuff.jobs.letterboxd.client import RateLimitedError
 from discordstuff.jobs.letterboxd.models import Activity, FilmRatings, SecondOpinion
 from discordstuff.jobs.letterboxd.second_opinion.remarks import (
     AGREEING_REMARKS,
@@ -32,8 +33,9 @@ class RatingsSource(Protocol):
 
 class SecondOpinions:
     """Adds a second opinion to each rated Activity from a SECOND_OPINION_MEMBERS
-    member, leaving everything else as it is. Never raises: it's an easter egg,
-    so a failure only costs the card its second opinion."""
+    member, leaving everything else as it is. It's an easter egg, so a failure
+    only costs the card its second opinion. The one thing raised is a
+    RateLimitedError from Letterboxd, so the Job can back off."""
 
     def __init__(
         self,
@@ -57,6 +59,8 @@ class SecondOpinions:
             return activity
         try:
             ratings = await self._ratings.ratings_for(activity.entry.link)
+        except RateLimitedError:
+            raise
         except Exception:
             # Logged rather than raised: real Activity mustn't wait on a joke.
             logger.exception("Second opinion lookup failed for %s", activity.entry.link)

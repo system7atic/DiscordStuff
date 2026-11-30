@@ -2,13 +2,10 @@ import asyncio
 import logging
 import random
 import re
-from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
-from contextlib import aclosing
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime
 from typing import Protocol
 
-from discordstuff.errors import describe_exception
 from discordstuff.jobs.letterboxd.client import (
     LetterboxdFeedError,
     MemberNotFoundError,
@@ -16,18 +13,20 @@ from discordstuff.jobs.letterboxd.client import (
 )
 from discordstuff.jobs.letterboxd.dedupe import MAX_ACTIVITY_PER_MEMBER, classify, new_entry_cutoff
 from discordstuff.jobs.letterboxd.health import LetterboxdOutage, MemberHealth
-from discordstuff.jobs.letterboxd.models import (
-    Activity,
-    FeedEntry,
-    FollowedMember,
-    PostResult,
-    SeenEntry,
-)
+from discordstuff.jobs.letterboxd.models import FeedEntry, FollowedMember, SeenEntry
 from discordstuff.jobs.letterboxd.outcomes import (
     FollowOutcome,
     FollowStatus,
     RefreshOutcome,
     RefreshStatus,
+)
+from discordstuff.jobs.letterboxd.posting import (
+    ActivityDecorator,
+    ActivityPoster,
+    ActivityPublisher,
+    FetchedMember,
+    PublishInterruptedError,
+    PublishSummary,
 )
 from discordstuff.jobs.letterboxd.rate_limits import RateLimits
 from discordstuff.notifications.base import Notification, Notifier
@@ -40,9 +39,9 @@ MAX_FOLLOWED_MEMBERS = 25
 # Letterboxd usernames are letters, digits and underscores, matched lowercase.
 USERNAME_PATTERN = re.compile(r"[a-z0-9_]{1,30}")
 MIN_JITTER_SECONDS, MAX_JITTER_SECONDS = 2.0, 5.0
-# This many failed fetches before any succeeds in a cycle means Letterboxd itself
-# is down or blocking the bot, so the rest of the cycle is skipped and it's
-# reported once rather than counted against every member.
+# A cycle where at least this many fetches failed and nothing else answered
+# (no feed, no 404) means Letterboxd itself is down or blocking the bot: it's
+# reported once for the site rather than counted against every member.
 FAILURES_FOR_OUTAGE = 3
 
 
@@ -75,52 +74,6 @@ class MemberStore(Protocol):
     async def record_seen(self, username: str, entries: Sequence[SeenEntry]) -> None: ...
 
 
-class ActivityPublisher(Protocol):
-    def publish(self, activities: Sequence[Activity]) -> AsyncGenerator[PostResult, None]:
-        """Posts the Activity, yielding each message's worth once it's posted
-        or refused by Discord for good. Raises on any other failure, leaving
-        the rest unposted."""
-        ...
-
-
-class ActivityDecorator(Protocol):
-    async def add_to(self, activities: Sequence[Activity]) -> list[Activity]:
-        """Extras for the cards, such as a second opinion. Must not raise."""
-        ...
-
-
-class PublishInterruptedError(Exception):
-    """Posting stopped partway. Whatever was posted is already recorded, and
-    the rest retries next time."""
-
-    def __init__(self, posted: int, total: int, cause: Exception):
-        super().__init__(
-            f"posted {posted} of {total} Letterboxd Activity before failing: "
-            f"{describe_exception(cause)}"
-        )
-        self.posted = posted
-
-
-@dataclass(frozen=True)
-class _Fetched:
-    """One member's successful fetch, waiting for its Activity to be posted."""
-
-    username: str
-    fetched_at: datetime
-    activity: tuple[FeedEntry, ...]
-
-
-@dataclass(frozen=True)
-class _PublishSummary:
-    posted: int = 0
-    rejected: int = 0
-
-
-def _activity_line(activity: Activity, rejection: str) -> str:
-    entry = activity.entry
-    return f"- {activity.username}: {entry.film_title} ({entry.link}) - {rejection}"
-
-
 class LetterboxdJob:
     """Polls each Followed member's diary feed and posts their Activity. Depends
     on nothing from the Cineplex job: it posts through its own publisher and uses
@@ -140,14 +93,13 @@ class LetterboxdJob:
     ):
         self._client = client
         self._members = members
-        self._publisher = publisher
         self._clock = clock
         self._sleep = sleep
         self._jitter = jitter
-        self._decorator = decorator
         self._health = MemberHealth(members, clock)
         self._outage = LetterboxdOutage()
         self._limits = RateLimits(clock)
+        self._poster = ActivityPoster(publisher, members, self._limits, decorator)
         # Taken by scheduled cycles, refresh, follow and unfollow, so they can't
         # double-ping or record entries for a member being unfollowed.
         self._lock = asyncio.Lock()
@@ -161,7 +113,7 @@ class LetterboxdJob:
                 logger.info("Skipping Letterboxd poll, rate limited for another %ds", wait)
                 return
             fetched = await self._poll_members(notifier)
-            summary = await self._publish_and_record(fetched, notifier)
+            summary = await self._poster.post(fetched, notifier)
         logger.info(
             "Polled %d Letterboxd members, posted %d Activity", len(fetched), summary.posted
         )
@@ -233,9 +185,13 @@ class LetterboxdJob:
             self._limits.back_off(exc.retry_after_seconds)
             raise
 
-    async def _poll_members(self, notifier: Notifier) -> list[_Fetched]:
-        fetched: list[_Fetched] = []
+    async def _poll_members(self, notifier: Notifier) -> list[FetchedMember]:
+        """Fetches every member, so one member's broken feed can never stop the
+        others being polled. Failures are counted per member afterwards, unless
+        the whole cycle failed, which is an outage of Letterboxd itself."""
+        fetched: list[FetchedMember] = []
         failed: list[tuple[FollowedMember, LetterboxdFeedError]] = []
+        not_found = 0
         for index, member in enumerate(await self._members.list_all()):
             if index:
                 # Spaced out so a cycle doesn't hit Letterboxd in a burst.
@@ -248,20 +204,31 @@ class LetterboxdJob:
                 # cycle after the wait picks them up.
                 break
             except MemberNotFoundError:
+                not_found += 1
                 await self._health.flag_not_found(member, notifier)
                 continue
             except LetterboxdFeedError as exc:
                 failed.append((member, exc))
-                if not fetched and len(failed) >= FAILURES_FOR_OUTAGE:
-                    await self._outage.record_failed_cycle(exc, notifier)
-                    return []
                 continue
             fetched.append(await self._take_in(member, entries, fetched_at, notifier))
+        await self._settle_failures(fetched, failed, not_found, notifier)
+        return fetched
+
+    async def _settle_failures(
+        self,
+        fetched: list[FetchedMember],
+        failed: list[tuple[FollowedMember, LetterboxdFeedError]],
+        not_found: int,
+        notifier: Notifier,
+    ) -> None:
         if fetched:
             await self._outage.record_reachable(notifier)
+        if not fetched and not not_found and len(failed) >= FAILURES_FOR_OUTAGE:
+            _, latest = failed[-1]
+            await self._outage.record_failed_cycle(latest, notifier)
+            return
         for member, error in failed:
             await self._health.count_failure(member, error, notifier)
-        return fetched
 
     async def _refresh_locked(self, username: str, notifier: Notifier) -> RefreshOutcome:
         member = await self._members.get(username)
@@ -284,6 +251,7 @@ class LetterboxdJob:
         except LetterboxdFeedError as exc:
             await self._health.report_refresh_failure(member, exc, notifier)
             return RefreshOutcome(RefreshStatus.FAILED, username)
+        await self._outage.record_reachable(notifier)
         fetched = await self._take_in(member, entries, fetched_at, notifier)
         summary = await self._publish_refresh(fetched, notifier)
         if summary.posted:
@@ -292,11 +260,11 @@ class LetterboxdJob:
             return RefreshOutcome(RefreshStatus.NOT_POSTED, username)
         return RefreshOutcome(RefreshStatus.NOTHING_NEW, username)
 
-    async def _publish_refresh(self, fetched: _Fetched, notifier: Notifier) -> _PublishSummary:
+    async def _publish_refresh(self, fetched: FetchedMember, notifier: Notifier) -> PublishSummary:
         """A scheduled poll's posting failure reaches ALERT_LIST through the
         scheduler, but a command's doesn't, so it's DMed here."""
         try:
-            return await self._publish_and_record([fetched], notifier)
+            return await self._poster.post([fetched], notifier)
         except PublishInterruptedError as exc:
             partly = exc.posted > 0
             await notifier.send_error(
@@ -311,7 +279,7 @@ class LetterboxdJob:
             # Some Activity is already in the channel, so the reply says so;
             # the rest retries on the next poll.
             logger.exception("Refresh of %r only partly posted", fetched.username)
-            return _PublishSummary(posted=exc.posted)
+            return PublishSummary(posted=exc.posted)
 
     def _refresh_rejection(self, username: str) -> RefreshOutcome | None:
         wait = self._limits.backoff_remaining_seconds()
@@ -340,7 +308,7 @@ class LetterboxdJob:
         entries: list[FeedEntry],
         fetched_at: datetime,
         notifier: Notifier,
-    ) -> _Fetched:
+    ) -> FetchedMember:
         """Handles a successful fetch: clears any failure state, records what
         never notifies, and returns the Activity to post."""
         await self._health.mark_healthy(member, notifier)
@@ -355,59 +323,4 @@ class LetterboxdJob:
                 len(classification.activity) + classification.held_back,
                 MAX_ACTIVITY_PER_MEMBER,
             )
-        return _Fetched(member.username, fetched_at, classification.activity)
-
-    async def _publish_and_record(
-        self, fetched: list[_Fetched], notifier: Notifier
-    ) -> _PublishSummary:
-        """Records each message's Activity as soon as it's done with, so a
-        failure partway never re-posts what already went out. Activity Discord
-        refuses for good is recorded too, and DMed, so it can't block the job.
-        A member's `checked_at` only moves on once all of their Activity is."""
-        activities = [Activity(f.username, entry) for f in fetched for entry in f.activity]
-        if activities and self._decorator:
-            activities = await self._decorator.add_to(activities)
-        posted: list[Activity] = []
-        rejected: list[PostResult] = []
-        try:
-            if activities:
-                # Closed promptly if recording fails, rather than left to the GC.
-                async with aclosing(self._publisher.publish(activities)) as results:
-                    async for result in results:
-                        await self._record_seen(result.activities)
-                        if result.rejection:
-                            rejected.append(result)
-                        else:
-                            posted.extend(result.activities)
-        except Exception as exc:
-            raise PublishInterruptedError(len(posted), len(activities), exc) from exc
-        finally:
-            await self._report_rejected(rejected, notifier)
-        for member in fetched:
-            await self._members.save_checked(member.username, member.fetched_at)
-        return _PublishSummary(
-            posted=len(posted), rejected=sum(len(r.activities) for r in rejected)
-        )
-
-    async def _record_seen(self, activities: Sequence[Activity]) -> None:
-        by_member: dict[str, list[SeenEntry]] = {}
-        for activity in activities:
-            by_member.setdefault(activity.username, []).append(activity.entry.as_seen())
-        for username, entries in by_member.items():
-            await self._members.record_seen(username, entries)
-
-    async def _report_rejected(self, rejected: list[PostResult], notifier: Notifier) -> None:
-        lines = [
-            _activity_line(activity, result.rejection or "")
-            for result in rejected
-            for activity in result.activities
-        ]
-        if not lines:
-            return
-        logger.error("Discord refused Letterboxd Activity, skipped it:\n%s", "\n".join(lines))
-        await notifier.send_error(
-            Notification(
-                title=f"Discord refused {len(lines)} Letterboxd post(s), so they were skipped",
-                body="\n".join(lines),
-            )
-        )
+        return FetchedMember(member.username, fetched_at, classification.activity)
