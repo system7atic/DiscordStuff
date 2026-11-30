@@ -3,7 +3,11 @@ from datetime import date, timedelta
 
 import discord
 
-from discordstuff.jobs.letterboxd.discord.messages import build_activity_messages
+from discordstuff.jobs.letterboxd.discord.messages import (
+    MAX_TITLE_LENGTH,
+    ActivityMessage,
+    build_activity_messages,
+)
 from discordstuff.jobs.letterboxd.models import Activity
 from tests.jobs.letterboxd.fakes import T0, entry
 
@@ -28,13 +32,19 @@ def _activity(
     return Activity(username, replace(base, **changes))
 
 
-def _embeds(messages: list[dict]) -> list[discord.Embed]:
-    return [embed for message in messages for embed in message["embeds"]]
+def _sent(messages: list[ActivityMessage]) -> list[dict]:
+    return [message.to_send_kwargs() for message in messages]
+
+
+def _embeds(messages: list[ActivityMessage]) -> list[discord.Embed]:
+    return [embed for message in _sent(messages) for embed in message["embeds"]]
 
 
 def test_mentions_and_header_share_the_message_with_the_embeds():
-    [message] = build_activity_messages(
-        [_activity("alex", 1, member_name="Alex Example")], letterboxd_subscriber_ids=[111, 222]
+    [message] = _sent(
+        build_activity_messages(
+            [_activity("alex", 1, member_name="Alex Example")], letterboxd_subscriber_ids=[111, 222]
+        )
     )
 
     assert message["content"] == "<@111> <@222> **New Letterboxd activity**"
@@ -42,7 +52,7 @@ def test_mentions_and_header_share_the_message_with_the_embeds():
 
 
 def test_with_no_letterboxd_subscribers_the_embeds_post_without_mentions():
-    [message] = build_activity_messages([_activity("alex", 1, member_name="Alex")], [])
+    [message] = _sent(build_activity_messages([_activity("alex", 1, member_name="Alex")], []))
 
     assert "content" not in message
     assert len(message["embeds"]) == 1
@@ -119,10 +129,30 @@ def test_markdown_in_film_names_is_escaped():
 def test_more_than_ten_activities_continue_in_another_message_mentioning_once():
     activities = [_activity("alex", n, member_name="Alex", hours=n) for n in range(12)]
 
-    first, second = build_activity_messages(activities, letterboxd_subscriber_ids=[111])
+    first_message, second_message = build_activity_messages(
+        activities, letterboxd_subscriber_ids=[111]
+    )
+    first, second = _sent([first_message, second_message])
 
+    # Each message knows its Activity, so each can be recorded once it posts.
+    assert [a.entry.entry_id for a in first_message.activities] == list(range(10))
+    assert [a.entry.entry_id for a in second_message.activities] == [10, 11]
     # Discord allows at most 10 embeds per message.
     assert len(first["embeds"]) == 10
     assert len(second["embeds"]) == 2
     assert first["content"].startswith("<@111>")
     assert "content" not in second
+
+
+def test_text_over_discords_embed_limits_is_shortened_so_the_post_is_not_refused():
+    activity = _activity("alex", 1, member_name="M" * 300, film_title="F" * 300)
+
+    [embed] = _embeds(build_activity_messages([activity], []))
+
+    assert len(embed.title) == MAX_TITLE_LENGTH
+    assert embed.title.endswith("…")
+    assert len(embed.author.name) == 256
+
+
+def test_no_activity_means_no_messages():
+    assert build_activity_messages([], [111]) == []

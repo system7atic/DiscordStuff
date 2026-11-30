@@ -11,7 +11,8 @@ from discordstuff.notifications.base import Notification, Notifier
 
 logger = logging.getLogger(__name__)
 
-# Consecutive failed polls of one feed before its failure is DMed.
+# Consecutive failed polls of one feed before its failure is DMed. Also the
+# number of consecutive outage cycles before the outage is DMed.
 FAILURES_BEFORE_ALERT = 3
 
 
@@ -92,11 +93,55 @@ class MemberHealth:
         if healthy == member:
             return
         await self._store.save_health(healthy)
+        if member.is_flagged:
+            logger.info("Letterboxd member %r found again, clearing the flag", member.username)
         if member.failure_alerted:
             logger.info("Letterboxd feed for %r recovered", member.username)
             await notifier.send_error(
                 Notification(
                     title=f"Letterboxd feed for '{member.username}' is working again",
                     body="Fetching succeeded after the failures reported earlier.",
+                )
+            )
+
+
+class LetterboxdOutage:
+    """Letterboxd failing for everyone at once (down, or blocking the bot), as
+    opposed to one member's feed failing. Reported once for the whole site, so
+    10 members don't send 10 DMs. Held in memory: after a restart mid-outage the
+    DM can repeat once, and a recovery DM owed from before it is dropped."""
+
+    def __init__(self) -> None:
+        self._failed_cycles = 0
+        self._alerted = False
+
+    async def record_failed_cycle(self, exc: LetterboxdFeedError, notifier: Notifier) -> None:
+        self._failed_cycles += 1
+        logger.warning(
+            "Letterboxd looks unreachable for every member (%d cycles in a row): %s",
+            self._failed_cycles,
+            exc,
+        )
+        if self._failed_cycles < FAILURES_BEFORE_ALERT or self._alerted:
+            return
+        self._alerted = True
+        await notifier.send_error(
+            Notification(
+                title="Letterboxd is unreachable",
+                body=f"{self._failed_cycles} polls in a row couldn't fetch any member's feed. "
+                f"Latest: {describe_exception(exc)}",
+            )
+        )
+
+    async def record_reachable(self, notifier: Notifier) -> None:
+        was_alerted = self._alerted
+        self._failed_cycles = 0
+        self._alerted = False
+        if was_alerted:
+            logger.info("Letterboxd is reachable again")
+            await notifier.send_error(
+                Notification(
+                    title="Letterboxd is reachable again",
+                    body="Feeds are fetching again after the outage reported earlier.",
                 )
             )

@@ -6,9 +6,12 @@ from datetime import datetime, timedelta
 
 logger = logging.getLogger(__name__)
 
-# Server-wide: at most this many refreshes may request a feed per window.
-MAX_REFRESHES_PER_WINDOW = 10
-REFRESH_WINDOW = timedelta(seconds=60)
+# Server-wide: at most this many refreshes may request a feed per window. Only
+# there to stop a runaway script or abuser hammering Letterboxd through the bot,
+# so it's set well above anything a person would do.
+MAX_REFRESHES_PER_WINDOW = 100
+REFRESH_WINDOW = timedelta(minutes=1)
+REFRESH_WINDOW_WORDING = "a minute"
 
 
 def _whole_seconds(delta: timedelta) -> int:

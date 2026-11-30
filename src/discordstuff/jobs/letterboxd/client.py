@@ -12,6 +12,7 @@ REQUEST_TIMEOUT_SECONDS = 15
 # Retries only failures to establish a connection, never a request Letterboxd
 # already received, matching the Cineplex client.
 CONNECT_RETRIES = 3
+MAX_REDIRECTS = 3
 # Used when a 429 has no usable Retry-After, so we still back off for a while.
 DEFAULT_RETRY_AFTER_SECONDS = 300
 # A broken or hostile header can't pause the job for longer than this.
@@ -65,6 +66,10 @@ class LetterboxdClient:
             async with httpx.AsyncClient(
                 headers={"User-Agent": USER_AGENT},
                 timeout=REQUEST_TIMEOUT_SECONDS,
+                # Off by default in httpx, which would count a moved feed (such
+                # as a trailing-slash or https redirect) as a failure.
+                follow_redirects=True,
+                max_redirects=MAX_REDIRECTS,
                 # A fresh transport per client, since closing a client closes it.
                 transport=self._transport or httpx.AsyncHTTPTransport(retries=CONNECT_RETRIES),
             ) as http_client:

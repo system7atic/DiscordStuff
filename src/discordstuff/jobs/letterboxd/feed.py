@@ -1,3 +1,4 @@
+import logging
 import re
 import xml.etree.ElementTree as ET
 from datetime import date, datetime
@@ -5,10 +6,20 @@ from email.utils import parsedate_to_datetime
 
 from discordstuff.jobs.letterboxd.models import FeedEntry
 
+logger = logging.getLogger(__name__)
+
 _NAMESPACES = {"letterboxd": "https://letterboxd.com", "dc": "http://purl.org/dc/elements/1.1/"}
 # Only `watch` and `review` guids are Diary entries; lists and anything else are ignored.
 _GUID_PATTERN = re.compile(r"^letterboxd-(?P<kind>watch|review)-(?P<entry_id>\d+)$")
 _POSTER_PATTERN = re.compile(r'<img[^>]+src="(?P<url>[^"]+)"')
+# Discord rejects a whole message over one bad embed URL, so only plain web
+# links within its length limit are passed on.
+_WEB_URL_PATTERN = re.compile(r"^https?://\S+$")
+MAX_URL_LENGTH = 2048
+
+
+def _is_web_url(url: str) -> bool:
+    return len(url) <= MAX_URL_LENGTH and _WEB_URL_PATTERN.match(url) is not None
 
 
 def _optional_text(item: ET.Element, path: str) -> str | None:
@@ -34,11 +45,24 @@ def _parse_published_at(raw: str) -> datetime:
     return published_at
 
 
-def _parse_item(item: ET.Element) -> FeedEntry | None:
-    guid = _GUID_PATTERN.match(_text(item, "guid"))
-    if guid is None:
-        return None
+def _link(item: ET.Element) -> str:
+    link = _text(item, "link")
+    if not _is_web_url(link):
+        raise ValueError(f"<link> {link[:100]!r} isn't a web URL")
+    return link
+
+
+def _poster_url(item: ET.Element) -> str | None:
     poster = _POSTER_PATTERN.search(_optional_text(item, "description") or "")
+    return poster["url"] if poster and _is_web_url(poster["url"]) else None
+
+
+def _diary_guid(item: ET.Element) -> re.Match[str] | None:
+    """The guid's parts if the item is a Diary entry, None for lists and the like."""
+    return _GUID_PATTERN.match(_optional_text(item, "guid") or "")
+
+
+def _parse_entry(item: ET.Element, guid: re.Match[str]) -> FeedEntry:
     year = _optional_text(item, "letterboxd:filmYear")
     rating = _optional_text(item, "letterboxd:memberRating")
     watched_date = _optional_text(item, "letterboxd:watchedDate")
@@ -52,26 +76,45 @@ def _parse_item(item: ET.Element) -> FeedEntry | None:
         rewatch=_optional_text(item, "letterboxd:rewatch") == "Yes",
         # Absent on a review posted without a watched date (verified 2026-11-29).
         watched_date=date.fromisoformat(watched_date) if watched_date else None,
-        poster_url=poster["url"] if poster else None,
-        link=_text(item, "link"),
+        poster_url=_poster_url(item),
+        link=_link(item),
         published_at=_parse_published_at(_text(item, "pubDate")),
     )
 
 
 class FeedParseError(Exception):
     """The body isn't a readable Letterboxd RSS feed: not XML, not RSS (such as a
-    bot-challenge page), or a Diary entry missing a field we rely on."""
+    bot-challenge page), or no Diary entry in it could be read."""
+
+
+def _parse_items(items: list[ET.Element]) -> list[FeedEntry]:
+    """Skips a Diary entry that can't be read, so one odd item doesn't stop the
+    member's other Activity. If none can be read, the format has probably
+    changed, which must fail loudly rather than look like an empty feed."""
+    entries: list[FeedEntry] = []
+    errors: list[str] = []
+    for item in items:
+        guid = _diary_guid(item)
+        if guid is None:
+            continue
+        try:
+            entries.append(_parse_entry(item, guid))
+        except (ValueError, TypeError) as exc:
+            logger.warning("Skipping unreadable Letterboxd Diary entry %s: %s", guid[0], exc)
+            errors.append(f"{guid[0]}: {exc}")
+    if errors and not entries:
+        raise FeedParseError(f"no Diary entry could be read ({len(errors)} failed): {errors[0]}")
+    return entries
 
 
 def parse_feed(body: bytes) -> list[FeedEntry]:
     """The feed's Diary entries, in feed order. An empty feed is valid."""
     try:
         root = ET.fromstring(body)
-        # A challenge or error page can be well-formed XML, so insist on RSS
-        # rather than mistaking it for a feed with no entries.
-        if root.tag != "rss" or root.find("channel") is None:
-            raise FeedParseError(f"expected an RSS feed, got <{root.tag}>")
-        entries = (_parse_item(item) for item in root.findall("./channel/item"))
-        return [entry for entry in entries if entry is not None]
-    except (ET.ParseError, ValueError, TypeError) as exc:
-        raise FeedParseError(str(exc)) from exc
+    except ET.ParseError as exc:
+        raise FeedParseError(f"not XML: {exc}") from exc
+    # A challenge or error page can be well-formed XML, so insist on RSS rather
+    # than mistaking it for a feed with no entries.
+    if root.tag != "rss" or root.find("channel") is None:
+        raise FeedParseError(f"expected an RSS feed, got <{root.tag}>")
+    return _parse_items(root.findall("./channel/item"))

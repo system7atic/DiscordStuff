@@ -8,7 +8,7 @@ from discordstuff.jobs.letterboxd.client import (
     MemberNotFoundError,
     RateLimitedError,
 )
-from discordstuff.jobs.letterboxd.job import LetterboxdJob
+from discordstuff.jobs.letterboxd.job import LetterboxdJob, PublishInterruptedError
 from discordstuff.jobs.letterboxd.models import Activity
 from discordstuff.jobs.letterboxd.outcomes import (
     FollowOutcome,
@@ -124,7 +124,7 @@ async def test_nothing_is_recorded_when_the_post_fails_so_it_retries(harness):
     harness.feeds.feeds["alex"] = [entry(1, published_at=AFTER_SEED)]
     harness.publisher.fail_with = RuntimeError("Discord is down")
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(PublishInterruptedError, match="posted 0 of 1"):
         await harness.poll()
     harness.publisher.fail_with = None
     await harness.poll()
@@ -390,18 +390,19 @@ async def test_a_refresh_429_backs_off_refreshes_and_polls(harness):
     assert harness.feeds.requested == ["alex"]
 
 
-async def test_refresh_is_capped_at_ten_feed_requests_per_rolling_minute(harness):
+async def test_refresh_is_capped_at_a_hundred_feed_requests_per_rolling_minute(harness):
     await harness.follow("alex")
     await harness.follow("bea")
     harness.feeds.feeds["bea"] = FeedUnavailableError("HTTP 503")
 
-    for index in range(10):
+    for index in range(100):
         # Failed refreshes count; rejected ones (not followed) don't.
         await harness.refresh("bea" if index % 2 else "alex")
         await harness.refresh("nobody")
-        harness.clock.advance(5)
+        harness.clock.advance(0.5)
     capped = await harness.refresh("alex")
     harness.clock.advance(10)  # the first refresh, at T0, is now 60s old
+
     allowed = await harness.refresh("alex")
 
     assert capped == RefreshOutcome(RefreshStatus.TOO_MANY_REFRESHES, "alex", retry_in_seconds=10)
@@ -441,7 +442,7 @@ async def test_a_failed_post_during_refresh_dms_and_still_raises(harness):
     harness.feeds.feeds["alex"] = [entry(1, published_at=AFTER_SEED)]
     harness.publisher.fail_with = RuntimeError("Missing Access")
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(PublishInterruptedError):
         await harness.refresh("alex")
 
     [alert] = harness.notifier.errors

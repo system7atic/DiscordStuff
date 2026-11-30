@@ -22,13 +22,16 @@ def test_a_failed_refresh_reply_is_generic_with_no_error_detail():
 
 def test_refresh_replies_report_what_was_posted():
     assert refresh_reply(RefreshOutcome(RefreshStatus.POSTED, "alex", posted_count=1)) == (
-        "Posted 1 new entry for **alex**."
+        "Posted 1 new activity for **alex**."
     )
     assert refresh_reply(RefreshOutcome(RefreshStatus.POSTED, "alex", posted_count=3)) == (
-        "Posted 3 new entries for **alex**."
+        "Posted 3 new activities for **alex**."
     )
     assert refresh_reply(RefreshOutcome(RefreshStatus.NOTHING_NEW, "alex")) == (
-        "No new diary entries for **alex**."
+        "No new activity for **alex**."
+    )
+    assert "Discord wouldn't accept" in refresh_reply(
+        RefreshOutcome(RefreshStatus.NOT_POSTED, "alex")
     )
 
 
@@ -37,7 +40,7 @@ def test_the_refresh_cap_reply_states_the_limit_and_the_wait():
         RefreshOutcome(RefreshStatus.TOO_MANY_REFRESHES, "alex", retry_in_seconds=23)
     )
 
-    assert reply == "Only 10 refreshes a minute, try again in 23s."
+    assert reply == "Only 100 refreshes a minute, try again in 23s."
 
 
 def test_a_rate_limited_follow_or_refresh_says_when_to_retry():

@@ -4,6 +4,15 @@ from enum import Enum
 
 
 @dataclass(frozen=True)
+class SeenEntry:
+    """What's stored about a Diary entry once it's been seen: just enough to
+    dedupe, since everything else is re-read from the feed each poll."""
+
+    entry_id: int
+    reviewed: bool
+
+
+@dataclass(frozen=True)
 class FeedEntry:
     """One Diary entry as read from a member's RSS feed."""
 
@@ -19,20 +28,19 @@ class FeedEntry:
     link: str
     published_at: datetime
 
-
-@dataclass(frozen=True)
-class SeenEntry:
-    """What's stored about a Diary entry once it's been seen: just enough to
-    dedupe, since everything else is re-read from the feed each poll."""
-
-    entry_id: int
-    reviewed: bool
+    def as_seen(self) -> SeenEntry:
+        return SeenEntry(entry_id=self.entry_id, reviewed=self.reviewed)
 
 
 @dataclass(frozen=True)
 class FollowedMember:
+    """`checked_at` is when the last fetch whose Activity was all posted began.
+    It starts as `seeded_at`, and dedupe uses it to tell an old entry sliding
+    back into the feed from a new one."""
+
     username: str
     seeded_at: datetime
+    checked_at: datetime
     flagged_at: datetime | None = None
     consecutive_failures: int = 0
     failure_alerted: bool = False
@@ -59,3 +67,12 @@ class Activity:
         if self.entry.reviewed:
             return ActivityKind.REVIEWED
         return ActivityKind.REWATCHED if self.entry.rewatch else ActivityKind.WATCHED
+
+
+@dataclass(frozen=True)
+class PostResult:
+    """Activity whose message is done with: posted, or, when `rejection` says
+    why, refused by Discord for good (retrying the same post can't succeed)."""
+
+    activities: tuple[Activity, ...]
+    rejection: str | None = None

@@ -2,7 +2,9 @@
 Shares no code with the Cineplex messages, so the two jobs stay decoupled."""
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import date
+from typing import Any
 
 import discord
 
@@ -12,6 +14,10 @@ EMBED_COLOUR = discord.Color.from_rgb(0, 224, 84)  # Letterboxd green
 HEADER = "**New Letterboxd activity**"
 # Discord allows at most 10 embeds per message.
 MAX_EMBEDS_PER_MESSAGE = 10
+# Discord's limits on an embed's title and author name. Over them, it rejects
+# the whole message, so they're shortened instead.
+MAX_TITLE_LENGTH = 256
+MAX_AUTHOR_LENGTH = 256
 
 _FULL_STAR, _HALF_STAR = "★", "½"
 
@@ -21,6 +27,10 @@ def _stars(rating: float) -> str:
     return _FULL_STAR * whole + (_HALF_STAR if rating - whole >= 0.5 else "")
 
 
+def _shorten(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
 def _format_date(day: date) -> str:
     return f"{day.day} {day:%b} {day.year}"
 
@@ -28,7 +38,8 @@ def _format_date(day: date) -> str:
 def _title(activity: Activity) -> str:
     entry = activity.entry
     film = discord.utils.escape_markdown(entry.film_title)
-    return f"{film} ({entry.film_year})" if entry.film_year is not None else film
+    title = f"{film} ({entry.film_year})" if entry.film_year is not None else film
+    return _shorten(title, MAX_TITLE_LENGTH)
 
 
 def _description(activity: Activity) -> str:
@@ -48,7 +59,7 @@ def build_activity_embed(activity: Activity) -> discord.Embed:
         colour=EMBED_COLOUR,
     )
     # Author names don't render markdown, so they're not escaped.
-    embed.set_author(name=entry.member_name)
+    embed.set_author(name=_shorten(entry.member_name, MAX_AUTHOR_LENGTH))
     if entry.poster_url:
         embed.set_thumbnail(url=entry.poster_url)
     if entry.rating:
@@ -64,18 +75,44 @@ def _in_posting_order(activities: Sequence[Activity]) -> list[Activity]:
     )
 
 
+@dataclass(frozen=True)
+class ActivityMessage:
+    """One channel message and the Activity it carries, so each Activity can be
+    recorded as soon as its own message is posted."""
+
+    activities: tuple[Activity, ...]
+    content: str | None = None
+
+    def to_send_kwargs(self) -> dict[str, Any]:
+        """Fresh embeds on every call, since discord.Embed is mutable."""
+        kwargs: dict[str, Any] = {"embeds": [build_activity_embed(a) for a in self.activities]}
+        if self.content:
+            kwargs["content"] = self.content
+        return kwargs
+
+
 def build_activity_messages(
     activities: Sequence[Activity], letterboxd_subscriber_ids: Sequence[int]
-) -> list[dict]:
+) -> list[ActivityMessage]:
     """One embed per Activity, up to 10 per message. The mentions and header go
     in the first message's content, and are left out when there are no
     Letterboxd subscribers; the embeds still post."""
-    embeds = [build_activity_embed(activity) for activity in _in_posting_order(activities)]
-    messages: list[dict] = [
-        {"embeds": embeds[start : start + MAX_EMBEDS_PER_MESSAGE]}
-        for start in range(0, len(embeds), MAX_EMBEDS_PER_MESSAGE)
+    ordered = _in_posting_order(activities)
+    chunks = [
+        tuple(ordered[start : start + MAX_EMBEDS_PER_MESSAGE])
+        for start in range(0, len(ordered), MAX_EMBEDS_PER_MESSAGE)
     ]
-    if messages and letterboxd_subscriber_ids:
-        mentions = " ".join(f"<@{user_id}>" for user_id in letterboxd_subscriber_ids)
-        messages[0] = {"content": f"{mentions} {HEADER}", **messages[0]}
-    return messages
+    if not chunks:
+        return []
+    first, *rest = chunks
+    return [
+        ActivityMessage(first, _mention_content(letterboxd_subscriber_ids)),
+        *(ActivityMessage(chunk) for chunk in rest),
+    ]
+
+
+def _mention_content(letterboxd_subscriber_ids: Sequence[int]) -> str | None:
+    if not letterboxd_subscriber_ids:
+        return None
+    mentions = " ".join(f"<@{user_id}>" for user_id in letterboxd_subscriber_ids)
+    return f"{mentions} {HEADER}"

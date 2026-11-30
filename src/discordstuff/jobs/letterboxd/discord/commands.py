@@ -7,9 +7,11 @@ from typing import Protocol
 import discord
 from discord import app_commands
 
+from discordstuff.errors import describe_exception
 from discordstuff.jobs.letterboxd.discord.messages import build_activity_messages
 from discordstuff.jobs.letterboxd.discord.publisher import DiscordActivityPublisher
 from discordstuff.jobs.letterboxd.discord.replies import (
+    FOLLOW_NOT_ANNOUNCED_NOTE,
     INVALID_USERNAME_REPLY,
     follow_announcement,
     follow_reply,
@@ -21,10 +23,15 @@ from discordstuff.jobs.letterboxd.discord.replies import (
 )
 from discordstuff.jobs.letterboxd.discord.samples import sample_activities
 from discordstuff.jobs.letterboxd.job import LetterboxdJob, normalise_username
-from discordstuff.jobs.letterboxd.outcomes import FollowStatus
-from discordstuff.notifications.base import Notifier
+from discordstuff.jobs.letterboxd.outcomes import FollowOutcome, FollowStatus
+from discordstuff.notifications.base import Notification, Notifier
 
 logger = logging.getLogger(__name__)
+
+# Letterboxd usernames are at most 30 characters; the slack allows for pasted
+# spaces. Discord enforces it, so a huge paste can't overflow a reply.
+MAX_USERNAME_INPUT_LENGTH = 40
+UsernameInput = app_commands.Range[str, 1, MAX_USERNAME_INPUT_LENGTH]
 
 
 class LetterboxdSubscriberStore(Protocol):
@@ -46,13 +53,31 @@ def register_letterboxd_commands(
         guild=guild,
     )
     @app_commands.describe(username="Their Letterboxd username, as in letterboxd.com/<username>")
-    async def follow(interaction: discord.Interaction, username: str) -> None:
+    async def follow(interaction: discord.Interaction, username: UsernameInput) -> None:
         # Fetching the feed can overrun Discord's 3-second reply window.
         await interaction.response.defer(ephemeral=True, thinking=True)
         outcome = await job.follow(username)
-        if outcome.status is FollowStatus.FOLLOWED:
+        reply = follow_reply(outcome)
+        if outcome.status is FollowStatus.FOLLOWED and not await _announce(outcome):
+            reply += FOLLOW_NOT_ANNOUNCED_NOTE
+        await interaction.followup.send(reply, ephemeral=True)
+
+    async def _announce(outcome: FollowOutcome) -> bool:
+        """The follow is already stored, so a failed announcement mustn't turn
+        into an error reply: a retry would only say "already followed"."""
+        try:
             await publisher.announce(follow_announcement(outcome))
-        await interaction.followup.send(follow_reply(outcome), ephemeral=True)
+        except Exception as exc:
+            logger.exception("Couldn't announce following Letterboxd member %r", outcome.username)
+            await notifier.send_error(
+                Notification(
+                    title=f"Followed Letterboxd member '{outcome.username}' but couldn't "
+                    "announce it",
+                    body=describe_exception(exc),
+                )
+            )
+            return False
+        return True
 
     @tree.command(
         name="unfollow-letterboxd-member",
@@ -60,10 +85,9 @@ def register_letterboxd_commands(
         guild=guild,
     )
     @app_commands.describe(member="The followed member's Letterboxd username")
-    async def unfollow(interaction: discord.Interaction, member: str) -> None:
+    async def unfollow(interaction: discord.Interaction, member: UsernameInput) -> None:
         username = normalise_username(member)
-        followed = {m.username for m in await job.followed_members()}
-        if username not in followed:
+        if not await job.is_followed(username):
             await interaction.response.send_message(not_followed_reply(username), ephemeral=True)
             return
         # Waits for any running poll to finish, which can take a while.
@@ -113,7 +137,7 @@ def register_letterboxd_commands(
         guild=guild,
     )
     @app_commands.describe(member="The followed member's Letterboxd username")
-    async def refresh(interaction: discord.Interaction, member: str) -> None:
+    async def refresh(interaction: discord.Interaction, member: UsernameInput) -> None:
         # Fetching can overrun the 3-second window, and may wait on a poll.
         await interaction.response.defer(ephemeral=True, thinking=True)
         outcome = await job.refresh(member, notifier)
@@ -124,9 +148,9 @@ def register_letterboxd_commands(
         description="Show a Letterboxd member's profile page",
         guild=guild,
     )
-    @app_commands.describe(name="Their Letterboxd username, followed or not")
-    async def letterboxd_user(interaction: discord.Interaction, name: str) -> None:
-        link = profile_reply(name)
+    @app_commands.describe(username="Their Letterboxd username, followed or not")
+    async def letterboxd_user(interaction: discord.Interaction, username: UsernameInput) -> None:
+        link = profile_reply(username)
         if link is None:
             await interaction.response.send_message(INVALID_USERNAME_REPLY, ephemeral=True)
             return
@@ -140,7 +164,7 @@ def register_letterboxd_test_command(tree: app_commands.CommandTree, guild: disc
         guild=guild,
     )
     async def test_letterboxd(interaction: discord.Interaction) -> None:
-        messages = build_activity_messages(sample_activities(), [interaction.user.id])
-        await interaction.response.send_message(**messages[0], ephemeral=True)
-        for message in messages[1:]:
-            await interaction.followup.send(**message, ephemeral=True)
+        first, *rest = build_activity_messages(sample_activities(), [interaction.user.id])
+        await interaction.response.send_message(**first.to_send_kwargs(), ephemeral=True)
+        for message in rest:
+            await interaction.followup.send(**message.to_send_kwargs(), ephemeral=True)

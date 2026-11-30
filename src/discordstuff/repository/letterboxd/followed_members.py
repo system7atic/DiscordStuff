@@ -1,16 +1,20 @@
 from collections.abc import Sequence
+from datetime import datetime
 
 import asyncpg
 
 from discordstuff.jobs.letterboxd.models import FollowedMember, SeenEntry
 
-_MEMBER_COLUMNS = "username, seeded_at, flagged_at, consecutive_failures, failure_alerted"
+_MEMBER_COLUMNS = (
+    "username, seeded_at, checked_at, flagged_at, consecutive_failures, failure_alerted"
+)
 
 
 def _to_member(row: asyncpg.Record) -> FollowedMember:
     return FollowedMember(
         username=row["username"],
         seeded_at=row["seeded_at"],
+        checked_at=row["checked_at"],
         flagged_at=row["flagged_at"],
         consecutive_failures=row["consecutive_failures"],
         failure_alerted=row["failure_alerted"],
@@ -56,13 +60,14 @@ class FollowedMemberRepository:
         async with self._pool.acquire() as conn, conn.transaction():
             inserted = await conn.fetchval(
                 """
-                INSERT INTO letterboxd_followed_members (username, seeded_at)
-                VALUES ($1, $2)
+                INSERT INTO letterboxd_followed_members (username, seeded_at, checked_at)
+                VALUES ($1, $2, $3)
                 ON CONFLICT (username) DO NOTHING
                 RETURNING username
                 """,
                 member.username,
                 member.seeded_at,
+                member.checked_at,
             )
             if inserted is None:
                 return False
@@ -90,6 +95,14 @@ class FollowedMemberRepository:
                 member.flagged_at,
                 member.consecutive_failures,
                 member.failure_alerted,
+            )
+
+    async def save_checked(self, username: str, checked_at: datetime) -> None:
+        async with self._pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE letterboxd_followed_members SET checked_at = $2 WHERE username = $1",
+                username,
+                checked_at,
             )
 
     async def list_seen(self, username: str) -> dict[int, bool]:

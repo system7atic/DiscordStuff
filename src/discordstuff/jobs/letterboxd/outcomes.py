@@ -26,6 +26,8 @@ class FollowOutcome:
 class RefreshStatus(Enum):
     POSTED = auto()
     NOTHING_NEW = auto()
+    # Found new Activity, but Discord refused every post of it.
+    NOT_POSTED = auto()
     NOT_FOLLOWED = auto()
     TOO_MANY_REFRESHES = auto()
     BACKING_OFF = auto()

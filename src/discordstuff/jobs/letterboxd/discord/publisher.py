@@ -1,18 +1,70 @@
 import logging
-from collections.abc import Sequence
-from typing import Protocol
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Sequence
+from typing import Any, Protocol
 
 import discord
 
-from discordstuff.jobs.letterboxd.discord.messages import build_activity_messages
-from discordstuff.jobs.letterboxd.models import Activity
+from discordstuff.errors import describe_exception
+from discordstuff.jobs.letterboxd.discord.messages import ActivityMessage, build_activity_messages
+from discordstuff.jobs.letterboxd.models import Activity, PostResult
 from discordstuff.notifications.discord.client import DiscordClient
 
 logger = logging.getLogger(__name__)
 
+# Discord's answer to a message it will never accept as sent (an invalid form
+# body). Anything else, such as a 5xx or a permissions error, can recover.
+HTTP_BAD_REQUEST = 400
+
+SendMessage = Callable[..., Awaitable[Any]]
+
 
 class LetterboxdSubscriberSource(Protocol):
     async def list_all(self) -> list[int]: ...
+
+
+async def _try_send(send: SendMessage, message: ActivityMessage) -> str | None:
+    """None once posted, or why Discord refused it for good. Raises on any
+    failure that a later retry could get past."""
+    try:
+        await send(**message.to_send_kwargs())
+    except discord.HTTPException as exc:
+        if exc.status != HTTP_BAD_REQUEST:
+            raise
+        return describe_exception(exc)
+    return None
+
+
+async def _post_one_at_a_time(
+    send: SendMessage, message: ActivityMessage
+) -> AsyncIterator[PostResult]:
+    """Narrows a refused message down to the Activity Discord won't take, so
+    the rest still post. The mentions go with the first one that posts."""
+    content = message.content
+    for activity in message.activities:
+        single = ActivityMessage((activity,), content)
+        rejection = await _try_send(send, single)
+        if rejection is None:
+            content = None
+        yield PostResult(single.activities, rejection)
+
+
+async def post_activity_messages(
+    send: SendMessage, messages: Sequence[ActivityMessage]
+) -> AsyncIterator[PostResult]:
+    """Posts each message in turn, yielding its Activity once it's done with so
+    it can be recorded straight away."""
+    for message in messages:
+        rejection = await _try_send(send, message)
+        if rejection is None or len(message.activities) == 1:
+            yield PostResult(message.activities, rejection)
+            continue
+        logger.warning(
+            "Discord refused a message of %d Letterboxd Activity (%s), posting them one at a time",
+            len(message.activities),
+            rejection,
+        )
+        async for result in _post_one_at_a_time(send, message):
+            yield result
 
 
 class DiscordActivityPublisher:
@@ -29,17 +81,16 @@ class DiscordActivityPublisher:
         self._channel_id = channel_id
         self._letterboxd_subscribers = letterboxd_subscribers
 
-    async def publish(self, activities: Sequence[Activity]) -> None:
-        """Raises if any message fails, so the Job records nothing and retries.
-        A failure after the mentions went out can repeat them next cycle, which
-        is preferred over a lost alert."""
+    async def publish(self, activities: Sequence[Activity]) -> AsyncGenerator[PostResult, None]:
         channel = await self._channel()
         subscriber_ids = await self._letterboxd_subscribers.list_all()
-        for message in build_activity_messages(activities, subscriber_ids):
-            await channel.send(**message)
+        messages = build_activity_messages(activities, subscriber_ids)
+        async for result in post_activity_messages(channel.send, messages):
+            yield result
         logger.info(
-            "Posted %d Letterboxd Activity to %d Letterboxd subscribers",
+            "Finished sending %d Letterboxd Activity in %d messages to %d Letterboxd subscribers",
             len(activities),
+            len(messages),
             len(subscriber_ids),
         )
 

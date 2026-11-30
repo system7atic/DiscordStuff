@@ -52,8 +52,16 @@ def test_reads_a_review_with_no_rating_watched_date_or_poster():
         feed(diary_item().replace("<dc:creator>Alex Example</dc:creator>", "")),
         feed(diary_item(pub_date="not a date")),
         feed(diary_item(pub_date="Mon, 30 Nov 2026 11:36:44")),
+        b"<?xml version='1.0'?><feed></feed>",
     ],
-    ids=["challenge-page", "not-xml", "missing-creator", "bad-pub-date", "pub-date-without-offset"],
+    ids=[
+        "challenge-page",
+        "not-xml",
+        "only-entry-missing-creator",
+        "only-entry-bad-pub-date",
+        "only-entry-pub-date-without-offset",
+        "not-rss",
+    ],
 )
 def test_an_unreadable_feed_raises_feed_parse_error(body):
     with pytest.raises(FeedParseError):
@@ -64,3 +72,37 @@ def test_reads_a_rewatch():
     [entry] = parse_feed(feed(diary_item(rewatch="Yes")))
 
     assert entry.rewatch is True
+
+
+def test_one_unreadable_diary_entry_is_skipped_and_the_rest_still_read():
+    broken = diary_item(entry_id=1001).replace("<dc:creator>Alex Example</dc:creator>", "")
+
+    entries = parse_feed(feed(broken, diary_item(entry_id=1002)))
+
+    assert [entry.entry_id for entry in entries] == [1002]
+
+
+def test_a_feed_where_no_diary_entry_can_be_read_raises_rather_than_looking_empty():
+    broken = [diary_item(entry_id=n, pub_date="not a date") for n in (1001, 1002)]
+
+    with pytest.raises(FeedParseError, match="no Diary entry could be read"):
+        parse_feed(feed(list_item(), *broken))
+
+
+def test_a_diary_entry_whose_link_is_not_a_web_url_is_skipped():
+    bad_link = diary_item(entry_id=1001).replace(
+        "<link>https://letterboxd.com/alexexample/film/past-lives/</link>",
+        "<link>javascript:alert(1)</link>",
+    )
+
+    entries = parse_feed(feed(bad_link, diary_item(entry_id=1002)))
+
+    assert [entry.entry_id for entry in entries] == [1002]
+
+
+def test_a_poster_that_is_not_a_web_url_is_dropped():
+    item = diary_item().replace(POSTER_URL, "data:image/png;base64,AAAA")
+
+    [entry] = parse_feed(feed(item))
+
+    assert entry.poster_url is None

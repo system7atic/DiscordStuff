@@ -3,7 +3,7 @@
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
-from discordstuff.jobs.letterboxd.models import FeedEntry, FollowedMember, SeenEntry
+from discordstuff.jobs.letterboxd.models import FeedEntry, FollowedMember, PostResult, SeenEntry
 
 T0 = datetime(2026, 11, 29, 22, 0, tzinfo=UTC)
 
@@ -83,6 +83,9 @@ class InMemoryMembers:
     async def save_health(self, member: FollowedMember) -> None:
         self.members[member.username] = member
 
+    async def save_checked(self, username: str, checked_at: datetime) -> None:
+        self.members[username] = replace(self.members[username], checked_at=checked_at)
+
     async def list_seen(self, username: str) -> dict[int, bool]:
         return dict(self.seen[username])
 
@@ -95,14 +98,34 @@ class InMemoryMembers:
 
 
 class RecordingPublisher:
+    """Posts one message per call with every Activity in it, unless told to
+    fail: `fail_with` raises before anything posts, `fail_after` raises once
+    that many Activity have posted (one per message), and `refuse` lists entry
+    IDs Discord refuses for good."""
+
     def __init__(self) -> None:
         self.posts: list[list] = []
         self.fail_with: Exception | None = None
+        self.fail_after: int | None = None
+        self.refuse: set[int] = set()
 
-    async def publish(self, activities) -> None:
+    async def publish(self, activities):
         if self.fail_with:
             raise self.fail_with
-        self.posts.append(list(activities))
+        if self.fail_after is not None:
+            for index, activity in enumerate(activities):
+                if index == self.fail_after:
+                    raise RuntimeError("Discord went away partway")
+                self.posts.append([activity])
+                yield PostResult((activity,))
+            return
+        refused = tuple(a for a in activities if a.entry.entry_id in self.refuse)
+        accepted = [a for a in activities if a.entry.entry_id not in self.refuse]
+        if accepted:
+            self.posts.append(accepted)
+            yield PostResult(tuple(accepted))
+        if refused:
+            yield PostResult(refused, rejection="HTTPException: 400 Bad Request")
 
 
 class RecordingNotifier:
