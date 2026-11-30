@@ -93,6 +93,7 @@ Posts new diary activity from a server-wide list of followed Letterboxd members:
 - `/subscribe-letterboxd` and `/unsubscribe-letterboxd` opt in or out of being @mentioned on every post. Activity is posted whether or not anyone's subscribed.
 - `/followed-letterboxd-members` lists who's followed, marking anyone whose feed has gone missing.
 - `/refresh-letterboxd` checks one member now and posts anything new, instead of waiting for the next poll. It's limited to 10 a minute across the server.
+- `/letterboxd-user` links anyone's Letterboxd profile, followed or not, which Discord shows as a preview.
 - `/test-letterboxd` (dev only) previews the card layout with fabricated data.
 
 Feed failures are DMed to `ALERT_LIST`: once when a member's feed returns 404, and once after 3 failed polls in a row, with a follow-up when it recovers.

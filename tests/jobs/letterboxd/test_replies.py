@@ -1,6 +1,8 @@
 from discordstuff.jobs.letterboxd.discord.replies import (
+    INVALID_USERNAME_REPLY,
     follow_reply,
     not_followed_reply,
+    profile_reply,
     refresh_reply,
     unfollowed_reply,
 )
@@ -60,3 +62,18 @@ def test_the_follow_cap_reply_states_the_limit():
 def test_unfollow_replies_escape_the_username():
     assert unfollowed_reply("under_score") == "Unfollowed **under\\_score** on Letterboxd."
     assert not_followed_reply("under_score") == "**under\\_score** isn't followed."
+
+
+def test_a_profile_reply_is_the_members_letterboxd_page_so_discord_previews_it():
+    assert profile_reply("  DaveVis ") == "https://letterboxd.com/davevis/"
+
+
+def test_a_profile_reply_rejects_anything_but_a_plain_username():
+    assert profile_reply("letterboxd.com/davevis") is None
+    assert profile_reply("dave vis") is None
+
+
+def test_follow_and_profile_share_the_invalid_username_reply():
+    reply = follow_reply(FollowOutcome(FollowStatus.INVALID_USERNAME, "dave vis"))
+
+    assert reply == INVALID_USERNAME_REPLY

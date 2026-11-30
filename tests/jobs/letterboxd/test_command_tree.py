@@ -5,6 +5,8 @@ Cineplex commands stale: this catches that in tests instead."""
 import re
 from dataclasses import replace
 
+import pytest
+
 from discordstuff.jobs.letterboxd.discord.commands import (
     register_letterboxd_commands,
     register_letterboxd_test_command,
@@ -19,6 +21,7 @@ LETTERBOXD_COMMANDS = {
     "unsubscribe-letterboxd",
     "followed-letterboxd-members",
     "refresh-letterboxd",
+    "letterboxd-user",
 }
 CINEPLEX_COMMANDS = {
     "subscribe-bookable-movies",
@@ -79,15 +82,13 @@ def _only_option(discord_client, command_name: str) -> dict:
     return option
 
 
-def test_unfollow_autocompletes_from_followed_members():
+@pytest.mark.parametrize(
+    "command_name", ["unfollow-letterboxd-member", "refresh-letterboxd", "letterboxd-user"]
+)
+def test_username_options_are_free_text(command_name):
     discord_client = _build_tree(is_dev=False)
 
-    assert _only_option(discord_client, "unfollow-letterboxd-member")["autocomplete"] is True
-
-
-def test_refresh_takes_the_member_as_free_text():
-    discord_client = _build_tree(is_dev=False)
-
-    option = _only_option(discord_client, "refresh-letterboxd")
+    option = _only_option(discord_client, command_name)
     assert not option.get("autocomplete", False)
     assert option["type"] == 3  # Discord's STRING option type
+    assert option["required"] is True

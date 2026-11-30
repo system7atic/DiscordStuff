@@ -42,6 +42,11 @@ def normalise_username(raw: str) -> str:
     return raw.strip().lower()
 
 
+def is_valid_username(username: str) -> bool:
+    """For an already normalised username."""
+    return USERNAME_PATTERN.fullmatch(username) is not None
+
+
 class FeedSource(Protocol):
     async def fetch_feed(self, username: str) -> list[FeedEntry]: ...
 
@@ -218,7 +223,7 @@ class LetterboxdJob:
         return await self._members.list_all()
 
     async def _follow_rejection(self, username: str) -> FollowOutcome | None:
-        if not USERNAME_PATTERN.fullmatch(username):
+        if not is_valid_username(username):
             return FollowOutcome(FollowStatus.INVALID_USERNAME, username)
         if await self._members.get(username) is not None:
             return FollowOutcome(FollowStatus.ALREADY_FOLLOWED, username)

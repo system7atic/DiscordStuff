@@ -10,10 +10,12 @@ from discord import app_commands
 from discordstuff.jobs.letterboxd.discord.messages import build_activity_messages
 from discordstuff.jobs.letterboxd.discord.publisher import DiscordActivityPublisher
 from discordstuff.jobs.letterboxd.discord.replies import (
+    INVALID_USERNAME_REPLY,
     follow_announcement,
     follow_reply,
     followed_members_reply,
     not_followed_reply,
+    profile_reply,
     refresh_reply,
     unfollowed_reply,
 )
@@ -23,9 +25,6 @@ from discordstuff.jobs.letterboxd.outcomes import FollowStatus
 from discordstuff.notifications.base import Notifier
 
 logger = logging.getLogger(__name__)
-
-# Discord's cap on autocomplete suggestions.
-MAX_AUTOCOMPLETE_CHOICES = 25
 
 
 class LetterboxdSubscriberStore(Protocol):
@@ -41,17 +40,6 @@ def register_letterboxd_commands(
     publisher: DiscordActivityPublisher,
     notifier: Notifier,
 ) -> None:
-    async def followed_member_choices(
-        interaction: discord.Interaction, current: str
-    ) -> list[app_commands.Choice[str]]:
-        typed = current.strip().lower()
-        members = await job.followed_members()
-        return [
-            app_commands.Choice(name=member.username, value=member.username)
-            for member in members
-            if typed in member.username
-        ][:MAX_AUTOCOMPLETE_CHOICES]
-
     @tree.command(
         name="follow-letterboxd-member",
         description="Post a Letterboxd member's new diary entries in this server",
@@ -71,8 +59,7 @@ def register_letterboxd_commands(
         description="Stop posting a Letterboxd member's diary entries",
         guild=guild,
     )
-    @app_commands.describe(member="The followed member to stop posting")
-    @app_commands.autocomplete(member=followed_member_choices)
+    @app_commands.describe(member="The followed member's Letterboxd username")
     async def unfollow(interaction: discord.Interaction, member: str) -> None:
         username = normalise_username(member)
         followed = {m.username for m in await job.followed_members()}
@@ -131,6 +118,19 @@ def register_letterboxd_commands(
         await interaction.response.defer(ephemeral=True, thinking=True)
         outcome = await job.refresh(member, notifier)
         await interaction.followup.send(refresh_reply(outcome), ephemeral=True)
+
+    @tree.command(
+        name="letterboxd-user",
+        description="Show a Letterboxd member's profile page",
+        guild=guild,
+    )
+    @app_commands.describe(name="Their Letterboxd username, followed or not")
+    async def letterboxd_user(interaction: discord.Interaction, name: str) -> None:
+        link = profile_reply(name)
+        if link is None:
+            await interaction.response.send_message(INVALID_USERNAME_REPLY, ephemeral=True)
+            return
+        await interaction.response.send_message(link)
 
 
 def register_letterboxd_test_command(tree: app_commands.CommandTree, guild: discord.Object) -> None:

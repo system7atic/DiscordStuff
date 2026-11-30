@@ -5,6 +5,7 @@ from discordstuff.jobs.letterboxd.feed import FeedParseError, parse_feed
 from discordstuff.jobs.letterboxd.models import FeedEntry
 
 FEED_URL = "https://letterboxd.com/{username}/rss/"
+PROFILE_URL = "https://letterboxd.com/{username}/"
 # Honest about who's asking, without naming any person behind the bot.
 USER_AGENT = "discordstuff/0.1 (personal Discord bot polling public Letterboxd RSS feeds)"
 REQUEST_TIMEOUT_SECONDS = 15

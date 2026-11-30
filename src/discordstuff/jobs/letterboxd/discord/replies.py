@@ -4,7 +4,12 @@ from datetime import timedelta
 
 import discord
 
-from discordstuff.jobs.letterboxd.job import MAX_FOLLOWED_MEMBERS
+from discordstuff.jobs.letterboxd.client import PROFILE_URL
+from discordstuff.jobs.letterboxd.job import (
+    MAX_FOLLOWED_MEMBERS,
+    is_valid_username,
+    normalise_username,
+)
 from discordstuff.jobs.letterboxd.models import FollowedMember
 from discordstuff.jobs.letterboxd.outcomes import (
     FollowOutcome,
@@ -13,6 +18,8 @@ from discordstuff.jobs.letterboxd.outcomes import (
     RefreshStatus,
 )
 from discordstuff.jobs.letterboxd.rate_limits import MAX_REFRESHES_PER_WINDOW, REFRESH_WINDOW
+
+INVALID_USERNAME_REPLY = "That isn't a Letterboxd username. Use just the name, like `davevis`."
 
 
 def _name(username: str) -> str:
@@ -39,7 +46,7 @@ def follow_reply(outcome: FollowOutcome) -> str:
         case FollowStatus.FOLLOWED:
             return f"Followed {name}. Their new diary entries will be posted in the channel."
         case FollowStatus.INVALID_USERNAME:
-            return "That isn't a Letterboxd username. Use just the name, like `davevis`."
+            return INVALID_USERNAME_REPLY
         case FollowStatus.ALREADY_FOLLOWED:
             return f"{name} is already followed."
         case FollowStatus.TOO_MANY_MEMBERS:
@@ -58,6 +65,14 @@ def follow_announcement(outcome: FollowOutcome) -> str:
         f"Now following **{display}** (`{outcome.username}`) on Letterboxd. "
         "New diary entries will be posted here."
     )
+
+
+def profile_reply(raw_username: str) -> str | None:
+    """A bare link to the member's profile, which Discord previews. None if it
+    isn't a plain username. Works for anyone, followed or not, and doesn't
+    check the member exists: a wrong name just leads to Letterboxd's 404 page."""
+    username = normalise_username(raw_username)
+    return PROFILE_URL.format(username=username) if is_valid_username(username) else None
 
 
 def unfollowed_reply(username: str) -> str:
