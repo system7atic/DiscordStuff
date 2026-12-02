@@ -2,6 +2,7 @@
 Letterboxd-wide outage, bulk logging, and entries sliding back into the feed."""
 
 import asyncio
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import timedelta
 
@@ -15,7 +16,7 @@ from discordstuff.jobs.letterboxd.client import (
 )
 from discordstuff.jobs.letterboxd.dedupe import FEED_LAG_ALLOWANCE, MAX_ACTIVITY_PER_MEMBER
 from discordstuff.jobs.letterboxd.job import PublishInterruptedError
-from discordstuff.jobs.letterboxd.models import FilmRatings, SecondOpinion
+from discordstuff.jobs.letterboxd.models import FilmRatings, SecondOpinion, SeenEntry
 from discordstuff.jobs.letterboxd.outcomes import RefreshOutcome, RefreshStatus
 from tests.jobs.letterboxd.fakes import T0, entry
 from tests.jobs.letterboxd.test_job import AFTER_SEED, Harness
@@ -54,7 +55,7 @@ async def test_a_recording_failure_after_a_post_still_counts_that_post(harness, 
 
     record_seen = harness.members.record_seen
 
-    async def broken_record_seen(username, entries):
+    async def broken_record_seen(username: str, entries: Sequence[SeenEntry]) -> None:
         # Polling records nothing new here; only recording the post fails.
         if entries:
             raise ConnectionError("database went away")

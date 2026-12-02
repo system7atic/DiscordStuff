@@ -11,6 +11,7 @@ from discordstuff.jobs.letterboxd.discord.commands import (
     register_letterboxd_commands,
     register_letterboxd_test_command,
 )
+from discordstuff.jobs.letterboxd.discord.star_icons import StarIconSource
 from discordstuff.notifications.discord.builder import build_discord_client
 from tests.notifications.discord.test_commands import CONFIG
 
@@ -46,7 +47,9 @@ def _build_tree(is_dev: bool):
         notifier=None,
     )
     if is_dev:
-        register_letterboxd_test_command(discord_client.tree, discord_client.guild, star_icons=None)
+        register_letterboxd_test_command(
+            discord_client.tree, discord_client.guild, StarIconSource(discord_client)
+        )
     return discord_client
 
 

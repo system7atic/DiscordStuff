@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field, replace
 from types import SimpleNamespace
+from typing import Any
 
 import discord
 
@@ -96,6 +97,12 @@ async def test_a_discord_failure_falls_back_to_plain_stars_and_tries_again_next_
     assert client.fetches == 2
 
 
+async def test_any_other_failure_also_falls_back_so_the_cards_still_post():
+    client = FakeEmojiClient(fail_with=discord.ClientException("no application ID"))
+
+    assert await StarIconSource(FakeDiscord(client)).get() == FALLBACK_STAR_ICONS
+
+
 ICONS = StarIcons(full="<:s:1>", half="<:h:2>")
 
 
@@ -111,7 +118,7 @@ def test_cards_write_the_rating_with_the_given_icons():
 async def test_a_message_retried_one_card_at_a_time_keeps_its_icons():
     sent: list[dict] = []
 
-    async def send(**kwargs) -> None:
+    async def send(**kwargs: Any) -> None:
         if len(kwargs["embeds"]) > 1:
             raise _http_error(400)
         sent.append(kwargs)

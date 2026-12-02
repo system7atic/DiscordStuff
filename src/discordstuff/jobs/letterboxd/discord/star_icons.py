@@ -62,7 +62,9 @@ class StarIconSource:
                 name: existing.get(name) or await self._upload(client, name)
                 for name in _IMAGE_FILES
             }
-        except (discord.HTTPException, OSError):
+        except Exception:
+            # Any failure, not just Discord's: stars are decoration, and the
+            # cards must still post (spec section 5).
             logger.exception("Couldn't set up the star emojis, cards will use ⭐ and ½")
             return None
         return StarIcons(
