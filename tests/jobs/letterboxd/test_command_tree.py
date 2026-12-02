@@ -46,7 +46,7 @@ def _build_tree(is_dev: bool):
         notifier=None,
     )
     if is_dev:
-        register_letterboxd_test_command(discord_client.tree, discord_client.guild)
+        register_letterboxd_test_command(discord_client.tree, discord_client.guild, star_icons=None)
     return discord_client
 
 

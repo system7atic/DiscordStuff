@@ -13,6 +13,7 @@ from discordstuff.jobs.letterboxd.discord.commands import (
     register_letterboxd_test_command,
 )
 from discordstuff.jobs.letterboxd.discord.publisher import DiscordActivityPublisher
+from discordstuff.jobs.letterboxd.discord.star_icons import StarIconSource
 from discordstuff.jobs.letterboxd.job import LetterboxdJob
 from discordstuff.jobs.letterboxd.second_opinion.film_ratings import FilmRatingsClient
 from discordstuff.jobs.letterboxd.second_opinion.opinions import SecondOpinions
@@ -37,8 +38,9 @@ def build_letterboxd_job(
     letterboxd_subscribers = LetterboxdSubscriberRepository(pool)
     if not config.omdb_api_key:
         logger.info("OMDB_API_KEY not set: second opinions show Letterboxd's average only")
+    star_icons = StarIconSource(discord_client)
     publisher = DiscordActivityPublisher(
-        discord_client, config.discord_channel_id, letterboxd_subscribers
+        discord_client, config.discord_channel_id, letterboxd_subscribers, star_icons
     )
     job = LetterboxdJob(
         client=LetterboxdClient(),
@@ -56,5 +58,5 @@ def build_letterboxd_job(
         notifier,
     )
     if config.is_dev:
-        register_letterboxd_test_command(discord_client.tree, discord_client.guild)
+        register_letterboxd_test_command(discord_client.tree, discord_client.guild, star_icons)
     return ScheduledJob(job, config.letterboxd_interval_seconds)

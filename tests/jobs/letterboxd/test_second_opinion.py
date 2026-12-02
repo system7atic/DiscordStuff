@@ -229,7 +229,7 @@ def test_the_card_shows_the_remark_and_each_sites_score_on_its_own_line():
 
     embed = build_activity_embed(replace(_five_star(), second_opinion=opinion))
 
-    assert embed.description == "★★★★★\n\n*Five stars. Shocking absolutely no one.*"
+    assert embed.description == "⭐⭐⭐⭐⭐\n\n*Five stars. Shocking absolutely no one.*"
     [field] = embed.fields
     assert field.name == "Everyone else"
     assert field.value == (

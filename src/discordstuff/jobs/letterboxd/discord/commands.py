@@ -9,7 +9,10 @@ from discord import app_commands
 
 from discordstuff.errors import describe_exception
 from discordstuff.jobs.letterboxd.discord.messages import build_activity_messages
-from discordstuff.jobs.letterboxd.discord.publisher import DiscordActivityPublisher
+from discordstuff.jobs.letterboxd.discord.publisher import (
+    DiscordActivityPublisher,
+    StarIconProvider,
+)
 from discordstuff.jobs.letterboxd.discord.replies import (
     FOLLOW_NOT_ANNOUNCED_NOTE,
     INVALID_USERNAME_REPLY,
@@ -157,14 +160,19 @@ def register_letterboxd_commands(
         await interaction.response.send_message(link)
 
 
-def register_letterboxd_test_command(tree: app_commands.CommandTree, guild: discord.Object) -> None:
+def register_letterboxd_test_command(
+    tree: app_commands.CommandTree, guild: discord.Object, star_icons: StarIconProvider
+) -> None:
     @tree.command(
         name="test-letterboxd",
         description="Preview the Letterboxd activity card layout with fabricated sample data",
         guild=guild,
     )
     async def test_letterboxd(interaction: discord.Interaction) -> None:
-        first, *rest = build_activity_messages(sample_activities(), [interaction.user.id])
-        await interaction.response.send_message(**first.to_send_kwargs(), ephemeral=True)
-        for message in rest:
+        # Looking the star emojis up (or uploading them) can take a moment.
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        messages = build_activity_messages(
+            sample_activities(), [interaction.user.id], await star_icons.get()
+        )
+        for message in messages:
             await interaction.followup.send(**message.to_send_kwargs(), ephemeral=True)

@@ -8,6 +8,8 @@ from typing import Any
 
 import discord
 
+from discordstuff.jobs.letterboxd.client import PROFILE_URL
+from discordstuff.jobs.letterboxd.discord.star_icons import FALLBACK_STAR_ICONS, StarIcons
 from discordstuff.jobs.letterboxd.models import Activity, FilmRatings, SecondOpinion
 
 EMBED_COLOUR = discord.Color.from_rgb(0, 224, 84)  # Letterboxd green
@@ -18,12 +20,10 @@ MAX_EMBEDS_PER_MESSAGE = 10
 MAX_TITLE_LENGTH = 256
 MAX_AUTHOR_LENGTH = 256
 
-_FULL_STAR, _HALF_STAR = "★", "½"
 
-
-def _stars(rating: float) -> str:
+def _stars(rating: float, icons: StarIcons) -> str:
     whole = int(rating)
-    return _FULL_STAR * whole + (_HALF_STAR if rating - whole >= 0.5 else "")
+    return icons.full * whole + (icons.half if rating - whole >= 0.5 else "")
 
 
 def _shorten(text: str, limit: int) -> str:
@@ -31,7 +31,8 @@ def _shorten(text: str, limit: int) -> str:
 
 
 def _format_date(day: date) -> str:
-    return f"{day.day} {day:%b} {day.year}"
+    """e.g. "Dec 1 2026"."""
+    return f"{day:%b} {day.day} {day.year}"
 
 
 def _title(activity: Activity) -> str:
@@ -49,15 +50,15 @@ def _author(activity: Activity) -> str:
     )
 
 
-def _description(activity: Activity) -> str | None:
-    """The watched date and the stars, each on its own line, then any second
-    opinion's remark. Either line is left out when the entry doesn't have it."""
+def _description(activity: Activity, icons: StarIcons) -> str | None:
+    """The watched date, a blank line, and the stars, then any second
+    opinion's remark. Either is left out when the entry doesn't have it."""
     entry = activity.entry
     lines = [
         _format_date(entry.watched_date) if entry.watched_date else None,
-        _stars(entry.rating) if entry.rating else None,
+        _stars(entry.rating, icons) if entry.rating else None,
     ]
-    details = "\n".join(line for line in lines if line is not None)
+    details = "\n\n".join(line for line in lines if line is not None)
     if activity.second_opinion:
         remark = f"*{activity.second_opinion.remark}*"
         return f"{details}\n\n{remark}" if details else remark
@@ -98,7 +99,9 @@ def _add_second_opinion(embed: discord.Embed, opinion: SecondOpinion) -> None:
     )
 
 
-def build_activity_embed(activity: Activity) -> discord.Embed:
+def build_activity_embed(
+    activity: Activity, icons: StarIcons = FALLBACK_STAR_ICONS
+) -> discord.Embed:
     """One line each, top to bottom: who did what ("Alex watched"), the film
     linked as the title, the watched date, and the stars. The poster is the
     thumbnail."""
@@ -106,10 +109,12 @@ def build_activity_embed(activity: Activity) -> discord.Embed:
     embed = discord.Embed(
         title=_title(activity),
         url=entry.link,
-        description=_description(activity),
+        description=_description(activity, icons),
         colour=EMBED_COLOUR,
     )
-    embed.set_author(name=_author(activity))
+    # Followed usernames are validated as letters, digits and underscores, so
+    # the profile link is always a plain URL Discord accepts.
+    embed.set_author(name=_author(activity), url=PROFILE_URL.format(username=activity.username))
     if entry.poster_url:
         embed.set_thumbnail(url=entry.poster_url)
     if activity.second_opinion:
@@ -132,17 +137,22 @@ class ActivityMessage:
 
     activities: tuple[Activity, ...]
     content: str | None = None
+    icons: StarIcons = FALLBACK_STAR_ICONS
 
     def to_send_kwargs(self) -> dict[str, Any]:
         """Fresh embeds on every call, since discord.Embed is mutable."""
-        kwargs: dict[str, Any] = {"embeds": [build_activity_embed(a) for a in self.activities]}
+        kwargs: dict[str, Any] = {
+            "embeds": [build_activity_embed(a, self.icons) for a in self.activities]
+        }
         if self.content:
             kwargs["content"] = self.content
         return kwargs
 
 
 def build_activity_messages(
-    activities: Sequence[Activity], letterboxd_subscriber_ids: Sequence[int]
+    activities: Sequence[Activity],
+    letterboxd_subscriber_ids: Sequence[int],
+    icons: StarIcons = FALLBACK_STAR_ICONS,
 ) -> list[ActivityMessage]:
     """One embed per Activity, up to 10 per message. The mentions go in the first
     message's content, on their own, and are left out when there are no
@@ -156,8 +166,8 @@ def build_activity_messages(
         return []
     first, *rest = chunks
     return [
-        ActivityMessage(first, _mention_content(letterboxd_subscriber_ids)),
-        *(ActivityMessage(chunk) for chunk in rest),
+        ActivityMessage(first, _mention_content(letterboxd_subscriber_ids), icons),
+        *(ActivityMessage(chunk, icons=icons) for chunk in rest),
     ]
 
 

@@ -1,11 +1,13 @@
 import logging
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Sequence
+from dataclasses import replace
 from typing import Any, Protocol
 
 import discord
 
 from discordstuff.errors import describe_exception
 from discordstuff.jobs.letterboxd.discord.messages import ActivityMessage, build_activity_messages
+from discordstuff.jobs.letterboxd.discord.star_icons import StarIcons
 from discordstuff.jobs.letterboxd.models import Activity, PostResult
 from discordstuff.notifications.discord.client import DiscordClient
 
@@ -20,6 +22,10 @@ SendMessage = Callable[..., Awaitable[Any]]
 
 class LetterboxdSubscriberSource(Protocol):
     async def list_all(self) -> list[int]: ...
+
+
+class StarIconProvider(Protocol):
+    async def get(self) -> StarIcons: ...
 
 
 async def _try_send(send: SendMessage, message: ActivityMessage) -> str | None:
@@ -41,7 +47,7 @@ async def _post_one_at_a_time(
     the rest still post. The mentions go with the first one that posts."""
     content = message.content
     for activity in message.activities:
-        single = ActivityMessage((activity,), content)
+        single = replace(message, activities=(activity,), content=content)
         rejection = await _try_send(send, single)
         if rejection is None:
             content = None
@@ -76,15 +82,18 @@ class DiscordActivityPublisher:
         discord_client: DiscordClient,
         channel_id: int,
         letterboxd_subscribers: LetterboxdSubscriberSource,
+        star_icons: StarIconProvider,
     ):
         self._discord = discord_client
         self._channel_id = channel_id
         self._letterboxd_subscribers = letterboxd_subscribers
+        self._star_icons = star_icons
 
     async def publish(self, activities: Sequence[Activity]) -> AsyncGenerator[PostResult, None]:
         channel = await self._channel()
         subscriber_ids = await self._letterboxd_subscribers.list_all()
-        messages = build_activity_messages(activities, subscriber_ids)
+        icons = await self._star_icons.get()
+        messages = build_activity_messages(activities, subscriber_ids, icons)
         async for result in post_activity_messages(channel.send, messages):
             yield result
         logger.info(

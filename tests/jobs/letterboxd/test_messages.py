@@ -87,9 +87,10 @@ def test_an_embed_reads_member_and_kind_then_film_then_date_then_stars():
     [embed] = _embeds(build_activity_messages([activity], []))
 
     assert embed.author.name == "Alex Example watched"
+    assert embed.author.url == "https://letterboxd.com/alex/"
     assert embed.title == "Past Lives (2023)"
     assert embed.url == "https://letterboxd.com/alex/film/1/"
-    assert embed.description == "29 Nov 2026\n★★★★½"
+    assert embed.description == "Nov 29 2026\n\n⭐⭐⭐⭐½"
     assert embed.thumbnail.url == POSTER
     assert embed.footer.text is None
 
@@ -104,9 +105,9 @@ def test_kind_wording_puts_reviewed_ahead_of_rewatched():
 
     assert rewatched.author.name == "Alex rewatched"
     assert reviewed.author.name == "Alex reviewed"
-    assert rewatched.description == "4 Nov 2026\n★★★★"
+    assert rewatched.description == "Nov 4 2026\n\n⭐⭐⭐⭐"
     # No watched date, so only the stars.
-    assert reviewed.description == "★★★★"
+    assert reviewed.description == "⭐⭐⭐⭐"
 
 
 def test_an_unrated_entry_without_a_poster_or_year_has_no_stars_or_thumbnail():
