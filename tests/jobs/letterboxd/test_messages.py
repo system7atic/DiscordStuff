@@ -40,14 +40,14 @@ def _embeds(messages: list[ActivityMessage]) -> list[discord.Embed]:
     return [embed for message in _sent(messages) for embed in message["embeds"]]
 
 
-def test_mentions_and_header_share_the_message_with_the_embeds():
+def test_only_the_mentions_go_above_the_embeds():
     [message] = _sent(
         build_activity_messages(
             [_activity("alex", 1, member_name="Alex Example")], letterboxd_subscriber_ids=[111, 222]
         )
     )
 
-    assert message["content"] == "<@111> <@222> **New Letterboxd activity**"
+    assert message["content"] == "<@111> <@222>"
     assert len(message["embeds"]) == 1
 
 
@@ -68,13 +68,13 @@ def test_each_activity_is_its_own_embed_members_alphabetical_oldest_first():
     embeds = _embeds(build_activity_messages(activities, []))
 
     assert [(e.author.name, e.title) for e in embeds] == [
-        ("Alex Example", "Older (2023)"),
-        ("Alex Example", "Newer (2023)"),
-        ("Sam Sample", "Past Lives (2023)"),
+        ("Alex Example watched", "Older (2023)"),
+        ("Alex Example watched", "Newer (2023)"),
+        ("Sam Sample watched", "Past Lives (2023)"),
     ]
 
 
-def test_an_embed_shows_member_film_link_kind_date_poster_and_stars_at_the_bottom():
+def test_an_embed_reads_member_and_kind_then_film_then_date_then_stars():
     activity = _activity(
         "alex",
         1,
@@ -86,12 +86,12 @@ def test_an_embed_shows_member_film_link_kind_date_poster_and_stars_at_the_botto
 
     [embed] = _embeds(build_activity_messages([activity], []))
 
-    assert embed.author.name == "Alex Example"
+    assert embed.author.name == "Alex Example watched"
     assert embed.title == "Past Lives (2023)"
     assert embed.url == "https://letterboxd.com/alex/film/1/"
-    assert embed.description == "Watched · 29 Nov 2026"
+    assert embed.description == "29 Nov 2026\n★★★★½"
     assert embed.thumbnail.url == POSTER
-    assert embed.footer.text == "★★★★½"
+    assert embed.footer.text is None
 
 
 def test_kind_wording_puts_reviewed_ahead_of_rewatched():
@@ -102,8 +102,11 @@ def test_kind_wording_puts_reviewed_ahead_of_rewatched():
 
     rewatched, reviewed = _embeds(build_activity_messages(activities, []))
 
-    assert rewatched.description == "Rewatched · 4 Nov 2026"
-    assert reviewed.description == "Reviewed"
+    assert rewatched.author.name == "Alex rewatched"
+    assert reviewed.author.name == "Alex reviewed"
+    assert rewatched.description == "4 Nov 2026\n★★★★"
+    # No watched date, so only the stars.
+    assert reviewed.description == "★★★★"
 
 
 def test_an_unrated_entry_without_a_poster_or_year_has_no_stars_or_thumbnail():
@@ -112,7 +115,8 @@ def test_an_unrated_entry_without_a_poster_or_year_has_no_stars_or_thumbnail():
     [embed] = _embeds(build_activity_messages([activity], []))
 
     assert embed.title == "Past Lives"
-    assert embed.footer.text is None
+    # No watched date and no rating leaves nothing under the title.
+    assert embed.description is None
     assert embed.thumbnail.url is None
 
 
@@ -123,7 +127,7 @@ def test_markdown_in_film_names_is_escaped():
 
     assert embed.title == "\\*batteries\\* (2023)"
     # Author names never render markdown, so they're left as they are.
-    assert embed.author.name == "under_score"
+    assert embed.author.name == "under_score watched"
 
 
 def test_more_than_ten_activities_continue_in_another_message_mentioning_once():

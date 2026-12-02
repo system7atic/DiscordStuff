@@ -51,7 +51,7 @@ async def test_a_refused_message_is_retried_one_activity_at_a_time():
     assert "400 Bad Request" in results[1].rejection
     # The mentions go out once, with the first Activity that posted.
     assert [message.get("content", "") for message in channel.sent] == [
-        "<@111> **New Letterboxd activity**",
+        "<@111>",
         "",
     ]
 

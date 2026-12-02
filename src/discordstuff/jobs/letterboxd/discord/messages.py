@@ -11,7 +11,6 @@ import discord
 from discordstuff.jobs.letterboxd.models import Activity, FilmRatings, SecondOpinion
 
 EMBED_COLOUR = discord.Color.from_rgb(0, 224, 84)  # Letterboxd green
-HEADER = "**New Letterboxd activity**"
 # Discord allows at most 10 embeds per message.
 MAX_EMBEDS_PER_MESSAGE = 10
 # Discord's limits on an embed's title and author name. Over them, it rejects
@@ -42,13 +41,27 @@ def _title(activity: Activity) -> str:
     return _shorten(title, MAX_TITLE_LENGTH)
 
 
-def _description(activity: Activity) -> str:
-    watched = activity.entry.watched_date
-    kind = activity.kind.value
-    line = f"{kind} · {_format_date(watched)}" if watched else kind
+def _author(activity: Activity) -> str:
+    """e.g. "Alex watched". Author names don't render markdown, so the member's
+    name isn't escaped."""
+    return _shorten(
+        f"{activity.entry.member_name} {activity.kind.value.lower()}", MAX_AUTHOR_LENGTH
+    )
+
+
+def _description(activity: Activity) -> str | None:
+    """The watched date and the stars, each on its own line, then any second
+    opinion's remark. Either line is left out when the entry doesn't have it."""
+    entry = activity.entry
+    lines = [
+        _format_date(entry.watched_date) if entry.watched_date else None,
+        _stars(entry.rating) if entry.rating else None,
+    ]
+    details = "\n".join(line for line in lines if line is not None)
     if activity.second_opinion:
-        return f"{line}\n\n*{activity.second_opinion.remark}*"
-    return line
+        remark = f"*{activity.second_opinion.remark}*"
+        return f"{details}\n\n{remark}" if details else remark
+    return details or None
 
 
 def _imdb_line(ratings: FilmRatings) -> str | None:
@@ -86,8 +99,9 @@ def _add_second_opinion(embed: discord.Embed, opinion: SecondOpinion) -> None:
 
 
 def build_activity_embed(activity: Activity) -> discord.Embed:
-    """The member as author, the film linked as the title, the kind and watched
-    date, the poster as a thumbnail, and the stars at the bottom."""
+    """One line each, top to bottom: who did what ("Alex watched"), the film
+    linked as the title, the watched date, and the stars. The poster is the
+    thumbnail."""
     entry = activity.entry
     embed = discord.Embed(
         title=_title(activity),
@@ -95,14 +109,11 @@ def build_activity_embed(activity: Activity) -> discord.Embed:
         description=_description(activity),
         colour=EMBED_COLOUR,
     )
-    # Author names don't render markdown, so they're not escaped.
-    embed.set_author(name=_shorten(entry.member_name, MAX_AUTHOR_LENGTH))
+    embed.set_author(name=_author(activity))
     if entry.poster_url:
         embed.set_thumbnail(url=entry.poster_url)
     if activity.second_opinion:
         _add_second_opinion(embed, activity.second_opinion)
-    if entry.rating:
-        embed.set_footer(text=_stars(entry.rating))
     return embed
 
 
@@ -133,8 +144,8 @@ class ActivityMessage:
 def build_activity_messages(
     activities: Sequence[Activity], letterboxd_subscriber_ids: Sequence[int]
 ) -> list[ActivityMessage]:
-    """One embed per Activity, up to 10 per message. The mentions and header go
-    in the first message's content, and are left out when there are no
+    """One embed per Activity, up to 10 per message. The mentions go in the first
+    message's content, on their own, and are left out when there are no
     Letterboxd subscribers; the embeds still post."""
     ordered = _in_posting_order(activities)
     chunks = [
@@ -153,5 +164,4 @@ def build_activity_messages(
 def _mention_content(letterboxd_subscriber_ids: Sequence[int]) -> str | None:
     if not letterboxd_subscriber_ids:
         return None
-    mentions = " ".join(f"<@{user_id}>" for user_id in letterboxd_subscriber_ids)
-    return f"{mentions} {HEADER}"
+    return " ".join(f"<@{user_id}>" for user_id in letterboxd_subscriber_ids)

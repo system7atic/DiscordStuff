@@ -229,7 +229,7 @@ def test_the_card_shows_the_remark_and_each_sites_score_on_its_own_line():
 
     embed = build_activity_embed(replace(_five_star(), second_opinion=opinion))
 
-    assert embed.description == "Watched\n\n*Five stars. Shocking absolutely no one.*"
+    assert embed.description == "★★★★★\n\n*Five stars. Shocking absolutely no one.*"
     [field] = embed.fields
     assert field.name == "Everyone else"
     assert field.value == (
@@ -238,7 +238,7 @@ def test_the_card_shows_the_remark_and_each_sites_score_on_its_own_line():
         "Rotten Tomatoes 95%\n"
         "Metacritic 94/100"
     )
-    assert embed.footer.text == "★★★★★"
+    assert embed.footer.text is None
 
 
 def test_with_no_ratings_anywhere_the_card_says_so():
