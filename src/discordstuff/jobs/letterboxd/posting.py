@@ -43,8 +43,9 @@ class SeenStore(Protocol):
 
 
 class PublishInterruptedError(Exception):
-    """Posting stopped partway. Whatever was posted is already recorded, and
-    the rest retries next time."""
+    """Posting stopped partway, and the rest retries next time. Whatever was
+    posted is recorded, unless recording is what failed: that message can
+    post again next time."""
 
     def __init__(self, posted: int, total: int, cause: Exception):
         super().__init__(
@@ -135,6 +136,9 @@ class ActivityPoster:
                 self._decorator.add_to(activities), DECORATION_DEADLINE_SECONDS
             )
         except RateLimitedError as exc:
+            logger.warning(
+                "A Letterboxd film page was rate limited, posting without second opinions"
+            )
             self._limits.back_off(exc.retry_after_seconds)
         except TimeoutError:
             logger.warning(
@@ -150,8 +154,10 @@ class ActivityPoster:
         # Closed promptly if recording fails, rather than left to the GC.
         async with aclosing(self._publisher.publish(activities)) as results:
             async for result in results:
-                await self._record_seen(result.activities)
+                # Counted before recording: if recording fails, this message is
+                # still in the channel, and the failure must say so.
                 progress.add(result)
+                await self._record_seen(result.activities)
 
     async def _record_seen(self, activities: Sequence[Activity]) -> None:
         by_member: dict[str, list[SeenEntry]] = {}

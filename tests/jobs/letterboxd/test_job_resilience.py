@@ -48,6 +48,25 @@ async def test_a_failure_partway_keeps_what_posted_and_retries_only_the_rest(har
     assert harness.posted() == [[("alex", 1)], [("alex", 2)]]
 
 
+async def test_a_recording_failure_after_a_post_still_counts_that_post(harness, monkeypatch):
+    await harness.follow("alex")
+    harness.feeds.feeds["alex"] = [entry(1)]
+
+    record_seen = harness.members.record_seen
+
+    async def broken_record_seen(username, entries):
+        # Polling records nothing new here; only recording the post fails.
+        if entries:
+            raise ConnectionError("database went away")
+        await record_seen(username, entries)
+
+    monkeypatch.setattr(harness.members, "record_seen", broken_record_seen)
+
+    with pytest.raises(PublishInterruptedError, match="posted 1 of 1"):
+        await harness.poll()
+    assert harness.posted() == [[("alex", 1)]]
+
+
 async def test_activity_discord_refuses_is_skipped_dmed_and_never_blocks_the_rest(harness):
     await harness.follow("alex")
     await harness.follow("sam")

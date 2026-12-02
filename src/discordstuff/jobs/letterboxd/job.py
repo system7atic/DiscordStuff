@@ -115,7 +115,9 @@ class LetterboxdJob:
             fetched = await self._poll_members(notifier)
             summary = await self._poster.post(fetched, notifier)
         logger.info(
-            "Polled %d Letterboxd members, posted %d Activity", len(fetched), summary.posted
+            "Letterboxd poll posted %d Activity (%d refused by Discord)",
+            summary.posted,
+            summary.rejected,
         )
 
     async def refresh(self, raw_username: str, notifier: Notifier) -> RefreshOutcome:
@@ -131,6 +133,12 @@ class LetterboxdJob:
         """Validates, fetches and seeds a new Followed member. Seeding records
         every current Diary entry as seen, so nothing notifies."""
         username = normalise_username(raw_username)
+        outcome = await self._try_follow(username)
+        if outcome.status is not FollowStatus.FOLLOWED:
+            logger.info("Didn't follow Letterboxd member %r: %s", username, outcome.status.name)
+        return outcome
+
+    async def _try_follow(self, username: str) -> FollowOutcome:
         rejection = await self._follow_rejection(username)
         if rejection:
             return rejection
@@ -192,7 +200,8 @@ class LetterboxdJob:
         fetched: list[FetchedMember] = []
         failed: list[tuple[FollowedMember, LetterboxdFeedError]] = []
         not_found = 0
-        for index, member in enumerate(await self._members.list_all()):
+        members = await self._members.list_all()
+        for index, member in enumerate(members):
             if index:
                 # Spaced out so a cycle doesn't hit Letterboxd in a burst.
                 await self._sleep(self._jitter())
@@ -202,6 +211,11 @@ class LetterboxdJob:
             except RateLimitedError:
                 # Members not fetched yet don't count as failed: the first
                 # cycle after the wait picks them up.
+                logger.warning(
+                    "Stopping this Letterboxd poll at %r, %d members left for the next one",
+                    member.username,
+                    len(members) - index,
+                )
                 break
             except MemberNotFoundError:
                 not_found += 1
@@ -211,6 +225,13 @@ class LetterboxdJob:
                 failed.append((member, exc))
                 continue
             fetched.append(await self._take_in(member, entries, fetched_at, notifier))
+        logger.info(
+            "Fetched %d of %d Letterboxd members (%d failed, %d not found)",
+            len(fetched),
+            len(members),
+            len(failed),
+            not_found,
+        )
         await self._settle_failures(fetched, failed, not_found, notifier)
         return fetched
 
