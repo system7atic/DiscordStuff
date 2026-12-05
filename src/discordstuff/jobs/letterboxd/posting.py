@@ -60,6 +60,7 @@ class FetchedMember:
     """One member's successful fetch, waiting for its Activity to be posted."""
 
     username: str
+    discord_user_id: int
     fetched_at: datetime
     activity: tuple[FeedEntry, ...]
 
@@ -107,7 +108,11 @@ class ActivityPoster:
         failure partway never re-posts what already went out. Activity Discord
         refuses for good is recorded too, and DMed, so it can't block the job.
         A member's `checked_at` only moves on once all of their Activity is."""
-        activities = [Activity(f.username, entry) for f in fetched for entry in f.activity]
+        activities = [
+            Activity(f.username, entry, discord_user_id=f.discord_user_id)
+            for f in fetched
+            for entry in f.activity
+        ]
         progress = _Progress()
         try:
             await self._publish(await self._decorate(activities), progress)

@@ -66,8 +66,9 @@ class FeedSource(Protocol):
 class MemberStore(Protocol):
     async def list_all(self) -> list[FollowedMember]: ...
     async def get(self, username: str) -> FollowedMember | None: ...
+    async def get_by_discord_user(self, discord_user_id: int) -> FollowedMember | None: ...
     async def add_seeded(self, member: FollowedMember, entries: Sequence[SeenEntry]) -> bool: ...
-    async def remove(self, username: str) -> bool: ...
+    async def remove(self, discord_user_id: int) -> str | None: ...
     async def save_health(self, member: FollowedMember) -> None: ...
     async def save_checked(self, username: str, checked_at: datetime) -> None: ...
     async def list_seen(self, username: str) -> dict[int, bool]: ...
@@ -120,26 +121,36 @@ class LetterboxdJob:
             summary.rejected,
         )
 
-    async def refresh(self, raw_username: str, notifier: Notifier) -> RefreshOutcome:
-        """Polls one member now, through the same dedupe and posting as a
-        scheduled poll, so what it finds isn't posted again later."""
-        username = normalise_username(raw_username)
+    async def refresh(self, discord_user_id: int, notifier: Notifier) -> RefreshOutcome:
+        """Polls the member linked to the Discord user now, through the same
+        dedupe and posting as a scheduled poll, so what it finds isn't posted
+        again later."""
         async with self._lock:
-            outcome = await self._refresh_locked(username, notifier)
-        logger.info("Refresh of Letterboxd member %r: %s", username, outcome.status.name)
+            outcome = await self._refresh_locked(discord_user_id, notifier)
+        logger.info(
+            "Refresh of the Letterboxd member linked to Discord user %s: %s",
+            discord_user_id,
+            outcome.status.name,
+        )
         return outcome
 
-    async def follow(self, raw_username: str) -> FollowOutcome:
-        """Validates, fetches and seeds a new Followed member. Seeding records
-        every current Diary entry as seen, so nothing notifies."""
+    async def follow(self, raw_username: str, discord_user_id: int) -> FollowOutcome:
+        """Validates, fetches and seeds a new Followed member, linked to the
+        Discord user. Seeding records every current Diary entry as seen, so
+        nothing notifies."""
         username = normalise_username(raw_username)
-        outcome = await self._try_follow(username)
+        outcome = await self._try_follow(username, discord_user_id)
         if outcome.status is not FollowStatus.FOLLOWED:
-            logger.info("Didn't follow Letterboxd member %r: %s", username, outcome.status.name)
+            logger.info(
+                "Didn't follow Letterboxd member %r for Discord user %s: %s",
+                username,
+                discord_user_id,
+                outcome.status.name,
+            )
         return outcome
 
-    async def _try_follow(self, username: str) -> FollowOutcome:
-        rejection = await self._follow_rejection(username)
+    async def _try_follow(self, username: str, discord_user_id: int) -> FollowOutcome:
+        rejection = await self._follow_rejection(username, discord_user_id)
         if rejection:
             return rejection
         # Taken before the fetch, so an entry the fetch misses because it was
@@ -150,36 +161,60 @@ class LetterboxdJob:
             entries = await self._fetch(username)
         except RateLimitedError as exc:
             return FollowOutcome(
-                FollowStatus.BACKING_OFF, username, retry_in_seconds=exc.retry_after_seconds
+                FollowStatus.BACKING_OFF,
+                username,
+                discord_user_id,
+                retry_in_seconds=exc.retry_after_seconds,
             )
         except MemberNotFoundError:
-            return FollowOutcome(FollowStatus.NOT_FOUND, username)
+            return FollowOutcome(FollowStatus.NOT_FOUND, username, discord_user_id)
         except LetterboxdFeedError as exc:
             logger.warning("Couldn't fetch Letterboxd feed to follow %r: %s", username, exc)
-            return FollowOutcome(FollowStatus.UNAVAILABLE, username)
+            return FollowOutcome(FollowStatus.UNAVAILABLE, username, discord_user_id)
 
         async with self._lock:
-            if len(await self._members.list_all()) >= MAX_FOLLOWED_MEMBERS:
-                return FollowOutcome(FollowStatus.TOO_MANY_MEMBERS, username)
-            member = FollowedMember(username=username, seeded_at=seeded_at, checked_at=seeded_at)
+            # Checked again: another follow may have finished during the fetch.
+            rejection = await self._link_rejection(username, discord_user_id)
+            if rejection:
+                return rejection
+            member = FollowedMember(
+                username=username,
+                discord_user_id=discord_user_id,
+                seeded_at=seeded_at,
+                checked_at=seeded_at,
+            )
             if not await self._members.add_seeded(member, [entry.as_seen() for entry in entries]):
-                return FollowOutcome(FollowStatus.ALREADY_FOLLOWED, username)
-        logger.info("Followed Letterboxd member %r, seeded %d entries", username, len(entries))
+                # Only reachable if another process stored a clashing follow
+                # since the check above: work out which half clashed.
+                return await self._link_rejection(username, discord_user_id) or FollowOutcome(
+                    FollowStatus.ALREADY_FOLLOWED, username, discord_user_id
+                )
+        logger.info(
+            "Followed Letterboxd member %r for Discord user %s, seeded %d entries",
+            username,
+            discord_user_id,
+            len(entries),
+        )
         display_name = entries[0].member_name if entries else username
-        return FollowOutcome(FollowStatus.FOLLOWED, username, display_name=display_name)
+        return FollowOutcome(
+            FollowStatus.FOLLOWED, username, discord_user_id, display_name=display_name
+        )
 
-    async def unfollow(self, raw_username: str) -> bool:
-        """Deletes the member and their seen entries, so following again
-        re-seeds. False if they weren't followed."""
-        username = normalise_username(raw_username)
+    async def unfollow(self, discord_user_id: int) -> str | None:
+        """Deletes the member linked to the Discord user, and their seen
+        entries, so following again re-seeds. Returns the unfollowed username,
+        or None if the Discord user wasn't linked."""
         async with self._lock:
-            removed = await self._members.remove(username)
-        if removed:
-            logger.info("Unfollowed Letterboxd member %r", username)
-        return removed
+            username = await self._members.remove(discord_user_id)
+        if username:
+            logger.info(
+                "Unfollowed Letterboxd member %r (Discord user %s)", username, discord_user_id
+            )
+        return username
 
-    async def is_followed(self, raw_username: str) -> bool:
-        return await self._members.get(normalise_username(raw_username)) is not None
+    async def member_for(self, discord_user_id: int) -> FollowedMember | None:
+        """The Followed member linked to the Discord user, if any."""
+        return await self._members.get_by_discord_user(discord_user_id)
 
     async def followed_members(self) -> list[FollowedMember]:
         return await self._members.list_all()
@@ -251,35 +286,39 @@ class LetterboxdJob:
         for member, error in failed:
             await self._health.count_failure(member, error, notifier)
 
-    async def _refresh_locked(self, username: str, notifier: Notifier) -> RefreshOutcome:
-        member = await self._members.get(username)
+    async def _refresh_locked(self, discord_user_id: int, notifier: Notifier) -> RefreshOutcome:
+        member = await self._members.get_by_discord_user(discord_user_id)
         if member is None:
-            return RefreshOutcome(RefreshStatus.NOT_FOLLOWED, username)
-        rejection = self._refresh_rejection(username)
+            return RefreshOutcome(RefreshStatus.NOT_LINKED, discord_user_id)
+        rejection = self._refresh_rejection(discord_user_id)
         if rejection:
             return rejection
         self._limits.record_refresh_request()
         fetched_at = self._clock()
         try:
-            entries = await self._fetch(username)
+            entries = await self._fetch(member.username)
         except RateLimitedError as exc:
             return RefreshOutcome(
-                RefreshStatus.BACKING_OFF, username, retry_in_seconds=exc.retry_after_seconds
+                RefreshStatus.BACKING_OFF,
+                discord_user_id,
+                retry_in_seconds=exc.retry_after_seconds,
             )
         except MemberNotFoundError:
             await self._health.flag_not_found(member, notifier)
-            return RefreshOutcome(RefreshStatus.FAILED, username)
+            return RefreshOutcome(RefreshStatus.FAILED, discord_user_id)
         except LetterboxdFeedError as exc:
             await self._health.report_refresh_failure(member, exc, notifier)
-            return RefreshOutcome(RefreshStatus.FAILED, username)
+            return RefreshOutcome(RefreshStatus.FAILED, discord_user_id)
         await self._outage.record_reachable(notifier)
         fetched = await self._take_in(member, entries, fetched_at, notifier)
         summary = await self._publish_refresh(fetched, notifier)
         if summary.posted:
-            return RefreshOutcome(RefreshStatus.POSTED, username, posted_count=summary.posted)
+            return RefreshOutcome(
+                RefreshStatus.POSTED, discord_user_id, posted_count=summary.posted
+            )
         if summary.rejected:
-            return RefreshOutcome(RefreshStatus.NOT_POSTED, username)
-        return RefreshOutcome(RefreshStatus.NOTHING_NEW, username)
+            return RefreshOutcome(RefreshStatus.NOT_POSTED, discord_user_id)
+        return RefreshOutcome(RefreshStatus.NOTHING_NEW, discord_user_id)
 
     async def _publish_refresh(self, fetched: FetchedMember, notifier: Notifier) -> PublishSummary:
         """A scheduled poll's posting failure reaches ALERT_LIST through the
@@ -302,25 +341,45 @@ class LetterboxdJob:
             logger.exception("Refresh of %r only partly posted", fetched.username)
             return PublishSummary(posted=exc.posted)
 
-    def _refresh_rejection(self, username: str) -> RefreshOutcome | None:
+    def _refresh_rejection(self, discord_user_id: int) -> RefreshOutcome | None:
         wait = self._limits.backoff_remaining_seconds()
         if wait:
-            return RefreshOutcome(RefreshStatus.BACKING_OFF, username, retry_in_seconds=wait)
+            return RefreshOutcome(RefreshStatus.BACKING_OFF, discord_user_id, retry_in_seconds=wait)
         wait = self._limits.refresh_wait_seconds()
         if wait:
-            return RefreshOutcome(RefreshStatus.TOO_MANY_REFRESHES, username, retry_in_seconds=wait)
+            return RefreshOutcome(
+                RefreshStatus.TOO_MANY_REFRESHES, discord_user_id, retry_in_seconds=wait
+            )
         return None
 
-    async def _follow_rejection(self, username: str) -> FollowOutcome | None:
+    async def _follow_rejection(self, username: str, discord_user_id: int) -> FollowOutcome | None:
         if not is_valid_username(username):
-            return FollowOutcome(FollowStatus.INVALID_USERNAME, username)
-        if await self._members.get(username) is not None:
-            return FollowOutcome(FollowStatus.ALREADY_FOLLOWED, username)
-        if len(await self._members.list_all()) >= MAX_FOLLOWED_MEMBERS:
-            return FollowOutcome(FollowStatus.TOO_MANY_MEMBERS, username)
+            return FollowOutcome(FollowStatus.INVALID_USERNAME, username, discord_user_id)
+        rejection = await self._link_rejection(username, discord_user_id)
+        if rejection:
+            return rejection
         wait = self._limits.backoff_remaining_seconds()
         if wait:
-            return FollowOutcome(FollowStatus.BACKING_OFF, username, retry_in_seconds=wait)
+            return FollowOutcome(
+                FollowStatus.BACKING_OFF, username, discord_user_id, retry_in_seconds=wait
+            )
+        return None
+
+    async def _link_rejection(self, username: str, discord_user_id: int) -> FollowOutcome | None:
+        """Why the username can't be followed for the Discord user, given who's
+        already followed, if it can't."""
+        if await self._members.get(username) is not None:
+            return FollowOutcome(FollowStatus.ALREADY_FOLLOWED, username, discord_user_id)
+        linked = await self._members.get_by_discord_user(discord_user_id)
+        if linked is not None:
+            return FollowOutcome(
+                FollowStatus.DISCORD_USER_TAKEN,
+                username,
+                discord_user_id,
+                linked_username=linked.username,
+            )
+        if len(await self._members.list_all()) >= MAX_FOLLOWED_MEMBERS:
+            return FollowOutcome(FollowStatus.TOO_MANY_MEMBERS, username, discord_user_id)
         return None
 
     async def _take_in(
@@ -344,4 +403,6 @@ class LetterboxdJob:
                 len(classification.activity) + classification.held_back,
                 MAX_ACTIVITY_PER_MEMBER,
             )
-        return FetchedMember(member.username, fetched_at, classification.activity)
+        return FetchedMember(
+            member.username, member.discord_user_id, fetched_at, classification.activity
+        )

@@ -9,6 +9,8 @@ class FollowStatus(Enum):
     FOLLOWED = auto()
     INVALID_USERNAME = auto()
     ALREADY_FOLLOWED = auto()
+    # The Discord user is already linked to another Followed member.
+    DISCORD_USER_TAKEN = auto()
     TOO_MANY_MEMBERS = auto()
     NOT_FOUND = auto()
     UNAVAILABLE = auto()
@@ -17,10 +19,15 @@ class FollowStatus(Enum):
 
 @dataclass(frozen=True)
 class FollowOutcome:
+    """`linked_username` is set for DISCORD_USER_TAKEN: the Followed member the
+    Discord user is already linked to."""
+
     status: FollowStatus
     username: str
+    discord_user_id: int
     display_name: str | None = None
     retry_in_seconds: int = 0
+    linked_username: str | None = None
 
 
 class RefreshStatus(Enum):
@@ -28,7 +35,8 @@ class RefreshStatus(Enum):
     NOTHING_NEW = auto()
     # Found new Activity, but Discord refused every post of it.
     NOT_POSTED = auto()
-    NOT_FOLLOWED = auto()
+    # The Discord user isn't linked to any Followed member.
+    NOT_LINKED = auto()
     TOO_MANY_REFRESHES = auto()
     BACKING_OFF = auto()
     FAILED = auto()
@@ -37,6 +45,6 @@ class RefreshStatus(Enum):
 @dataclass(frozen=True)
 class RefreshOutcome:
     status: RefreshStatus
-    username: str
+    discord_user_id: int
     posted_count: int = 0
     retry_in_seconds: int = 0

@@ -89,12 +89,14 @@ Tracks which movies become newly bookable at a fixed, small set of watched theat
 
 Posts new diary activity from a server-wide list of followed Letterboxd members: new diary entries, rewatches, and reviews added to existing entries. It polls each member's public RSS feed every `LETTERBOXD_INTERVAL_SECONDS` (default 1800), and is entirely separate from the Cineplex job, so it can be turned on or off without affecting it.
 
-- `/follow-letterboxd-member` and `/unfollow-letterboxd-member` manage who's followed (up to 25). Following is silent: only entries logged afterwards are posted.
+- `/follow-letterboxd-member <username> <@user>` follows a Letterboxd member and links them to their Discord user (up to 25); `/unfollow-letterboxd-member <@user>` undoes it. Only the Discord users in `ADMIN_LIST` can run them. Everyone can see them; anyone else who tries gets a private "only the bot's admins" reply. Each Discord user is linked to at most one Letterboxd member, and each member to one Discord user. Following is silent: only entries logged afterwards are posted.
 - `/subscribe-letterboxd` and `/unsubscribe-letterboxd` opt in or out of being @mentioned on every post. Activity is posted whether or not anyone's subscribed.
-- `/followed-letterboxd-members` lists who's followed, marking anyone whose feed has gone missing.
-- `/refresh-letterboxd` checks one member now and posts anything new, instead of waiting for the next poll. It's limited to 100 a minute across the server, only to stop a runaway script.
-- `/letterboxd-user` links anyone's Letterboxd profile, followed or not, which Discord shows as a preview.
+- `/followed-letterboxd-members` lists who's followed and their linked member, marking anyone whose feed has gone missing.
+- `/refresh-letterboxd <@user>` checks one member now and posts anything new, instead of waiting for the next poll. It's limited to 100 a minute across the server, only to stop a runaway script.
+- `/letterboxd-user <@user>` links that Discord user's Letterboxd profile, which Discord shows as a preview. Only works for linked Followed members.
 - `/test-letterboxd` (dev only) previews the card layout with fabricated data.
+
+Each card is headed with the linked member's server nickname ("Alex watched"), falling back to their Letterboxd display name if they've left the server or the lookup fails.
 
 Easter egg: some members rate everything five stars, which says nothing about the film. Their cards get a second opinion: a snarky remark (shuffled so none repeats until all have been used) and what everyone else rated it, one site per line: Letterboxd's average, a link to the film's IMDb page, and IMDb, Rotten Tomatoes and Metacritic scores via OMDb when `OMDB_API_KEY` is set. Lookups are skipped while Letterboxd has asked the bot to slow down, and are dropped after 30 seconds. The members are listed in `SECOND_OPINION_MEMBERS` and the remarks live in `jobs/letterboxd/second_opinion/remarks.py`. A lookup that fails only costs the card its second opinion, never the post.
 

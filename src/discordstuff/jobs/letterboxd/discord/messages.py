@@ -43,11 +43,9 @@ def _title(activity: Activity) -> str:
 
 
 def _author(activity: Activity) -> str:
-    """e.g. "Alex watched". Author names don't render markdown, so the member's
-    name isn't escaped."""
-    return _shorten(
-        f"{activity.entry.member_name} {activity.kind.value.lower()}", MAX_AUTHOR_LENGTH
-    )
+    """e.g. "Alex watched", using the linked Discord user's server nickname when
+    known. Author names don't render markdown, so the name isn't escaped."""
+    return _shorten(f"{activity.author_name} {activity.kind.value.lower()}", MAX_AUTHOR_LENGTH)
 
 
 def _description(activity: Activity, icons: StarIcons) -> str | None:
@@ -123,10 +121,11 @@ def build_activity_embed(
 
 
 def _in_posting_order(activities: Sequence[Activity]) -> list[Activity]:
-    """Members alphabetically by display name, each member's Activity oldest first."""
+    """Members alphabetically by the name on their cards, each member's Activity
+    oldest first."""
     return sorted(
         activities,
-        key=lambda a: (a.entry.member_name.casefold(), a.username, a.entry.published_at),
+        key=lambda a: (a.author_name.casefold(), a.username, a.entry.published_at),
     )
 
 

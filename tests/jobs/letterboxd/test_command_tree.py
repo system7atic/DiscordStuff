@@ -45,6 +45,7 @@ def _build_tree(is_dev: bool):
         letterboxd_subscribers=None,
         publisher=None,
         notifier=None,
+        admin_ids=frozenset(),
     )
     if is_dev:
         register_letterboxd_test_command(
@@ -85,13 +86,41 @@ def _only_option(discord_client, command_name: str) -> dict:
     return option
 
 
+# Discord's option types.
+STRING, USER = 3, 6
+
+
+def test_follow_takes_a_letterboxd_username_and_a_discord_user():
+    discord_client = _build_tree(is_dev=False)
+    command = discord_client.tree.get_command(
+        "follow-letterboxd-member", guild=discord_client.guild
+    )
+
+    options = command.to_dict(discord_client.tree)["options"]
+
+    assert [(o["name"], o["type"], o["required"]) for o in options] == [
+        ("username", STRING, True),
+        ("user", USER, True),
+    ]
+
+
 @pytest.mark.parametrize(
     "command_name", ["unfollow-letterboxd-member", "refresh-letterboxd", "letterboxd-user"]
 )
-def test_username_options_are_free_text(command_name):
+def test_members_are_named_by_discord_user(command_name):
     discord_client = _build_tree(is_dev=False)
 
     option = _only_option(discord_client, command_name)
-    assert not option.get("autocomplete", False)
-    assert option["type"] == 3  # Discord's STRING option type
+    assert option["name"] == "user"
+    assert option["type"] == USER
     assert option["required"] is True
+
+
+def test_every_letterboxd_command_is_visible_to_everyone():
+    """ADMIN_LIST admins needn't be server Administrators, so follow and
+    unfollow aren't hidden: the bot checks ADMIN_LIST when they're run."""
+    discord_client = _build_tree(is_dev=False)
+
+    for name in LETTERBOXD_COMMANDS:
+        command = discord_client.tree.get_command(name, guild=discord_client.guild)
+        assert command.to_dict(discord_client.tree)["default_member_permissions"] is None, name

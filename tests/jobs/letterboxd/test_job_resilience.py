@@ -18,7 +18,7 @@ from discordstuff.jobs.letterboxd.dedupe import FEED_LAG_ALLOWANCE, MAX_ACTIVITY
 from discordstuff.jobs.letterboxd.job import PublishInterruptedError
 from discordstuff.jobs.letterboxd.models import FilmRatings, SecondOpinion, SeenEntry
 from discordstuff.jobs.letterboxd.outcomes import RefreshOutcome, RefreshStatus
-from tests.jobs.letterboxd.fakes import T0, entry
+from tests.jobs.letterboxd.fakes import T0, discord_id, entry
 from tests.jobs.letterboxd.test_job import AFTER_SEED, Harness
 
 DAY = timedelta(days=1)
@@ -92,7 +92,7 @@ async def test_a_refresh_whose_post_discord_refuses_says_so(harness):
 
     outcome = await harness.refresh("alex")
 
-    assert outcome == RefreshOutcome(RefreshStatus.NOT_POSTED, "alex")
+    assert outcome == RefreshOutcome(RefreshStatus.NOT_POSTED, discord_id("alex"))
 
 
 async def test_a_refresh_that_partly_posts_reports_what_posted_and_dms(harness):
@@ -102,7 +102,7 @@ async def test_a_refresh_that_partly_posts_reports_what_posted_and_dms(harness):
 
     outcome = await harness.refresh("alex")
 
-    assert outcome == RefreshOutcome(RefreshStatus.POSTED, "alex", posted_count=1)
+    assert outcome == RefreshOutcome(RefreshStatus.POSTED, discord_id("alex"), posted_count=1)
     assert _titles(harness) == ["Refresh of Letterboxd member 'alex' only partly posted"]
 
 

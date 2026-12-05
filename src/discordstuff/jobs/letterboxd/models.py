@@ -36,9 +36,11 @@ class FeedEntry:
 class FollowedMember:
     """`checked_at` is when the last fetch whose Activity was all posted began.
     It starts as `seeded_at`, and dedupe uses it to tell an old entry sliding
-    back into the feed from a new one."""
+    back into the feed from a new one. `discord_user_id` is the Discord user
+    who is this Letterboxd member: one each, both ways."""
 
     username: str
+    discord_user_id: int
     seeded_at: datetime
     checked_at: datetime
     flagged_at: datetime | None = None
@@ -115,9 +117,20 @@ class SecondOpinion:
 
 @dataclass(frozen=True)
 class Activity:
+    """`discord_name` is the linked Discord user's server nickname, looked up
+    when posting. Without it (they've left the server, or the lookup failed)
+    the card's author line falls back to the Letterboxd display name."""
+
     username: str
     entry: FeedEntry
     second_opinion: SecondOpinion | None = None
+    discord_user_id: int | None = None
+    discord_name: str | None = None
+
+    @property
+    def author_name(self) -> str:
+        """Who the card's author line names."""
+        return self.discord_name or self.entry.member_name
 
     @property
     def kind(self) -> ActivityKind:

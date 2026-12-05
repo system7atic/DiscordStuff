@@ -23,6 +23,7 @@ from tests.jobs.letterboxd.fakes import (
     InMemoryMembers,
     RecordingNotifier,
     RecordingPublisher,
+    discord_id,
     entry,
     no_sleep,
 )
@@ -50,13 +51,19 @@ class Harness:
 
     async def follow(self, username: str, *entries) -> None:
         self.feeds.feeds[username] = list(entries)
-        await self.job.follow(username)
+        await self.job.follow(username, discord_id(username))
+
+    async def follow_raw(self, raw_username: str) -> FollowOutcome:
+        """Follows as typed, linked to the Discord user the tests give that
+        member."""
+        return await self.job.follow(raw_username, discord_id(raw_username.strip().lower()))
 
     async def poll(self) -> None:
         await self.job.run(self.notifier)
 
     async def refresh(self, username: str) -> RefreshOutcome:
-        return await self.job.refresh(username, self.notifier)
+        """Refreshes by the Discord user linked to the member."""
+        return await self.job.refresh(discord_id(username), self.notifier)
 
     def posted(self) -> list[list[tuple[str, int]]]:
         return [[(a.username, a.entry.entry_id) for a in post] for post in self.publisher.posts]
@@ -223,23 +230,25 @@ async def test_a_429_stops_the_cycle_and_polls_wait_out_the_retry_after(harness)
 async def test_follow_normalises_the_username_and_reports_the_display_name(harness):
     harness.feeds.feeds["alex"] = [entry(1, member_name="Alex Example")]
 
-    outcome = await harness.job.follow("  Alex ")
+    outcome = await harness.follow_raw("  Alex ")
 
-    assert outcome == FollowOutcome(FollowStatus.FOLLOWED, "alex", display_name="Alex Example")
+    assert outcome == FollowOutcome(
+        FollowStatus.FOLLOWED, "alex", discord_id("alex"), display_name="Alex Example"
+    )
     assert (await harness.members.get("alex")).seeded_at == T0
 
 
 async def test_following_a_member_with_no_entries_uses_their_username(harness):
     harness.feeds.feeds["alex"] = []
 
-    outcome = await harness.job.follow("alex")
+    outcome = await harness.follow_raw("alex")
 
     assert outcome.display_name == "alex"
 
 
 @pytest.mark.parametrize("raw", ["", "alex example", "letterboxd.com/alex", "al/ex", "a" * 31])
 async def test_follow_rejects_anything_but_a_plain_username_without_fetching(harness, raw):
-    outcome = await harness.job.follow(raw)
+    outcome = await harness.follow_raw(raw)
 
     assert outcome.status is FollowStatus.INVALID_USERNAME
     assert harness.feeds.requested == []
@@ -248,7 +257,7 @@ async def test_follow_rejects_anything_but_a_plain_username_without_fetching(har
 async def test_follow_rejects_an_already_followed_member(harness):
     await harness.follow("alex")
 
-    outcome = await harness.job.follow("ALEX")
+    outcome = await harness.follow_raw("ALEX")
 
     assert outcome.status is FollowStatus.ALREADY_FOLLOWED
 
@@ -258,7 +267,7 @@ async def test_follow_rejects_a_26th_member(harness):
         await harness.follow(f"member{index}")
     harness.feeds.feeds["one_more"] = []
 
-    outcome = await harness.job.follow("one_more")
+    outcome = await harness.follow_raw("one_more")
 
     assert outcome.status is FollowStatus.TOO_MANY_MEMBERS
     assert await harness.members.get("one_more") is None
@@ -276,7 +285,7 @@ async def test_follow_rejects_a_26th_member(harness):
 async def test_a_failed_follow_fetch_stores_nothing(harness, error, status):
     harness.feeds.feeds["alex"] = error
 
-    outcome = await harness.job.follow("alex")
+    outcome = await harness.follow_raw("alex")
 
     assert outcome.status is status
     assert await harness.members.get("alex") is None
@@ -284,13 +293,15 @@ async def test_a_failed_follow_fetch_stores_nothing(harness, error, status):
 
 async def test_follow_is_refused_while_backing_off(harness):
     harness.feeds.feeds["alex"] = RateLimitedError(retry_after_seconds=90)
-    await harness.job.follow("alex")
+    await harness.follow_raw("alex")
     harness.feeds.feeds["alex"] = []
     harness.clock.advance(30)
 
-    outcome = await harness.job.follow("alex")
+    outcome = await harness.follow_raw("alex")
 
-    assert outcome == FollowOutcome(FollowStatus.BACKING_OFF, "alex", retry_in_seconds=60)
+    assert outcome == FollowOutcome(
+        FollowStatus.BACKING_OFF, "alex", discord_id("alex"), retry_in_seconds=60
+    )
     assert harness.feeds.requested == ["alex"]
 
 
@@ -304,7 +315,7 @@ async def test_refresh_posts_new_activity_like_a_poll_and_it_is_not_reposted(har
     outcome = await harness.refresh("alex")
     await harness.poll()
 
-    assert outcome == RefreshOutcome(RefreshStatus.POSTED, "alex", posted_count=2)
+    assert outcome == RefreshOutcome(RefreshStatus.POSTED, discord_id("alex"), posted_count=2)
     assert harness.posted() == [[("alex", 2), ("alex", 1)]]
 
 
@@ -320,7 +331,7 @@ async def test_refresh_with_nothing_new_posts_nothing(harness):
 async def test_refresh_of_an_unfollowed_member_fetches_nothing(harness):
     outcome = await harness.refresh("nobody")
 
-    assert outcome.status is RefreshStatus.NOT_FOLLOWED
+    assert outcome.status is RefreshStatus.NOT_LINKED
     assert harness.feeds.requested == []
 
 
@@ -386,8 +397,12 @@ async def test_a_refresh_429_backs_off_refreshes_and_polls(harness):
     second = await harness.refresh("alex")
     await harness.poll()
 
-    assert first == RefreshOutcome(RefreshStatus.BACKING_OFF, "alex", retry_in_seconds=120)
-    assert second == RefreshOutcome(RefreshStatus.BACKING_OFF, "alex", retry_in_seconds=100)
+    assert first == RefreshOutcome(
+        RefreshStatus.BACKING_OFF, discord_id("alex"), retry_in_seconds=120
+    )
+    assert second == RefreshOutcome(
+        RefreshStatus.BACKING_OFF, discord_id("alex"), retry_in_seconds=100
+    )
     assert harness.feeds.requested == ["alex"]
 
 
@@ -406,14 +421,16 @@ async def test_refresh_is_capped_at_a_hundred_feed_requests_per_rolling_minute(h
 
     allowed = await harness.refresh("alex")
 
-    assert capped == RefreshOutcome(RefreshStatus.TOO_MANY_REFRESHES, "alex", retry_in_seconds=10)
+    assert capped == RefreshOutcome(
+        RefreshStatus.TOO_MANY_REFRESHES, discord_id("alex"), retry_in_seconds=10
+    )
     assert allowed.status is RefreshStatus.NOTHING_NEW
 
 
 async def test_unfollowing_and_following_again_re_seeds_silently(harness):
     await harness.follow("alex")
-    assert await harness.job.unfollow("Alex")
-    assert not await harness.job.unfollow("alex")
+    assert await harness.job.unfollow(discord_id("alex")) == "alex"
+    assert await harness.job.unfollow(discord_id("alex")) is None
 
     harness.clock.advance(3600)
     await harness.follow("alex", entry(1, published_at=AFTER_SEED))
@@ -458,3 +475,68 @@ async def test_a_rating_change_on_a_seen_entry_is_silent(harness):
     await harness.poll()
 
     assert harness.posted() == []
+
+
+# Linking to Discord users
+
+
+async def test_follow_rejects_a_discord_user_already_linked_to_another_member(harness):
+    await harness.follow("alex")
+    harness.feeds.feeds["alex_alt"] = []
+
+    outcome = await harness.job.follow("alex_alt", discord_id("alex"))
+
+    assert outcome == FollowOutcome(
+        FollowStatus.DISCORD_USER_TAKEN, "alex_alt", discord_id("alex"), linked_username="alex"
+    )
+    assert harness.feeds.requested == ["alex"]
+    assert await harness.members.get("alex_alt") is None
+
+
+async def test_a_followed_member_is_found_by_their_discord_user(harness):
+    await harness.follow("alex")
+
+    member = await harness.job.member_for(discord_id("alex"))
+
+    assert member.username == "alex"
+    assert member.discord_user_id == discord_id("alex")
+    assert await harness.job.member_for(discord_id("nobody")) is None
+
+
+async def test_posted_activity_carries_the_linked_discord_user(harness):
+    await harness.follow("alex")
+    harness.feeds.feeds["alex"] = [entry(1, published_at=AFTER_SEED)]
+
+    await harness.poll()
+
+    [[activity]] = harness.publisher.posts
+    assert activity.discord_user_id == discord_id("alex")
+
+
+async def test_unfollowing_frees_the_discord_user_to_link_another_member(harness):
+    await harness.follow("alex")
+    await harness.job.unfollow(discord_id("alex"))
+    harness.feeds.feeds["alex_alt"] = []
+
+    outcome = await harness.job.follow("alex_alt", discord_id("alex"))
+
+    assert outcome.status is FollowStatus.FOLLOWED
+
+
+async def test_a_follow_beaten_to_the_discord_user_by_another_process_names_the_clash(harness):
+    """Another process links the Discord user between the check and the insert,
+    so the insert is refused: the reply says which link clashed."""
+    harness.feeds.feeds["alex_alt"] = []
+    store_seeded = harness.members.add_seeded
+
+    async def clashing_add_seeded(member, entries) -> bool:
+        clash = replace(member, username="alex", discord_user_id=member.discord_user_id)
+        await store_seeded(clash, [])
+        return await store_seeded(member, entries)
+
+    harness.members.add_seeded = clashing_add_seeded
+
+    outcome = await harness.job.follow("alex_alt", discord_id("alex"))
+
+    assert outcome.status is FollowStatus.DISCORD_USER_TAKEN
+    assert outcome.linked_username == "alex"

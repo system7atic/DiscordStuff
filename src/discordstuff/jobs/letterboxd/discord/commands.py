@@ -14,19 +14,21 @@ from discordstuff.jobs.letterboxd.discord.publisher import (
     StarIconProvider,
 )
 from discordstuff.jobs.letterboxd.discord.replies import (
-    FOLLOW_NOT_ANNOUNCED_NOTE,
-    INVALID_USERNAME_REPLY,
+    BOT_USER_REPLY,
+    NOT_ADMIN_REPLY,
     follow_announcement,
     follow_reply,
     followed_members_reply,
-    not_followed_reply,
+    not_announced_note,
+    not_linked_reply,
     profile_reply,
     refresh_reply,
+    unfollow_announcement,
     unfollowed_reply,
 )
 from discordstuff.jobs.letterboxd.discord.samples import sample_activities
-from discordstuff.jobs.letterboxd.job import LetterboxdJob, normalise_username
-from discordstuff.jobs.letterboxd.outcomes import FollowOutcome, FollowStatus
+from discordstuff.jobs.letterboxd.job import LetterboxdJob
+from discordstuff.jobs.letterboxd.outcomes import FollowStatus
 from discordstuff.notifications.base import Notification, Notifier
 
 logger = logging.getLogger(__name__)
@@ -35,6 +37,8 @@ logger = logging.getLogger(__name__)
 # spaces. Discord enforces it, so a huge paste can't overflow a reply.
 MAX_USERNAME_INPUT_LENGTH = 40
 UsernameInput = app_commands.Range[str, 1, MAX_USERNAME_INPUT_LENGTH]
+# Replies name Discord users as <@id> mentions, which mustn't ping them.
+NO_PINGS = discord.AllowedMentions.none()
 
 
 class LetterboxdSubscriberStore(Protocol):
@@ -49,33 +53,47 @@ def register_letterboxd_commands(
     letterboxd_subscribers: LetterboxdSubscriberStore,
     publisher: DiscordActivityPublisher,
     notifier: Notifier,
+    admin_ids: frozenset[int],
 ) -> None:
-    @tree.command(
-        name="follow-letterboxd-member",
-        description="Post a Letterboxd member's new diary entries in this server",
-        guild=guild,
-    )
-    @app_commands.describe(username="Their Letterboxd username, as in letterboxd.com/<username>")
-    async def follow(interaction: discord.Interaction, username: UsernameInput) -> None:
-        # Fetching the feed can overrun Discord's 3-second reply window.
-        await interaction.response.defer(ephemeral=True, thinking=True)
-        outcome = await job.follow(username)
-        reply = follow_reply(outcome)
-        if outcome.status is FollowStatus.FOLLOWED and not await _announce(outcome):
-            reply += FOLLOW_NOT_ANNOUNCED_NOTE
-        await interaction.followup.send(reply, ephemeral=True)
+    """Following and unfollowing are limited to `admin_ids` (ADMIN_LIST); every
+    other command is open to everyone. Every command is visible to everyone."""
+    _register_admin_commands(tree, guild, job, publisher, notifier, admin_ids)
+    _register_subscription_commands(tree, guild, letterboxd_subscribers)
+    _register_member_commands(tree, guild, job, notifier)
 
-    async def _announce(outcome: FollowOutcome) -> bool:
-        """The follow is already stored, so a failed announcement mustn't turn
-        into an error reply: a retry would only say "already followed"."""
+
+def _register_admin_commands(
+    tree: app_commands.CommandTree,
+    guild: discord.Object,
+    job: LetterboxdJob,
+    publisher: DiscordActivityPublisher,
+    notifier: Notifier,
+    admin_ids: frozenset[int],
+) -> None:
+    """Follow and unfollow. Both reply privately and announce a success in the
+    channel, so a failed or refused attempt is never posted publicly."""
+
+    async def _refuse_non_admin(interaction: discord.Interaction) -> bool:
+        if interaction.user.id in admin_ids:
+            return False
+        logger.info(
+            "Refused /%s from non-admin %s",
+            interaction.command.qualified_name if interaction.command else "unknown",
+            interaction.user.id,
+        )
+        await interaction.response.send_message(NOT_ADMIN_REPLY, ephemeral=True)
+        return True
+
+    async def _announce(content: str, what_happened: str) -> bool:
+        """The change is already stored, so a failed announcement mustn't turn
+        into an error reply: a retry would only say it's already done."""
         try:
-            await publisher.announce(follow_announcement(outcome))
+            await publisher.announce(content)
         except Exception as exc:
-            logger.exception("Couldn't announce following Letterboxd member %r", outcome.username)
+            logger.exception("%s but couldn't announce it", what_happened)
             await notifier.send_error(
                 Notification(
-                    title=f"Followed Letterboxd member '{outcome.username}' but couldn't "
-                    "announce it",
+                    title=f"{what_happened} but couldn't announce it",
                     body=describe_exception(exc),
                 )
             )
@@ -83,23 +101,62 @@ def register_letterboxd_commands(
         return True
 
     @tree.command(
-        name="unfollow-letterboxd-member",
-        description="Stop posting a Letterboxd member's diary entries",
+        name="follow-letterboxd-member",
+        description="Admins: follow a Letterboxd member and link them to their Discord user",
         guild=guild,
     )
-    @app_commands.describe(member="The followed member's Letterboxd username")
-    async def unfollow(interaction: discord.Interaction, member: UsernameInput) -> None:
-        username = normalise_username(member)
-        if not await job.is_followed(username):
-            await interaction.response.send_message(not_followed_reply(username), ephemeral=True)
+    @app_commands.describe(
+        username="Their Letterboxd username, as in letterboxd.com/<username>",
+        user="The Discord user who is this Letterboxd member",
+    )
+    async def follow(
+        interaction: discord.Interaction, username: UsernameInput, user: discord.Member
+    ) -> None:
+        if await _refuse_non_admin(interaction):
+            return
+        if user.bot:
+            await interaction.response.send_message(BOT_USER_REPLY, ephemeral=True)
+            return
+        # Fetching the feed can overrun Discord's 3-second reply window.
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        outcome = await job.follow(username, user.id)
+        reply = follow_reply(outcome)
+        if outcome.status is FollowStatus.FOLLOWED and not await _announce(
+            follow_announcement(outcome),
+            f"Followed Letterboxd member '{outcome.username}'",
+        ):
+            reply += not_announced_note("follow")
+        await interaction.followup.send(reply, ephemeral=True, allowed_mentions=NO_PINGS)
+
+    @tree.command(
+        name="unfollow-letterboxd-member",
+        description="Admins: stop following a Discord user's Letterboxd diary",
+        guild=guild,
+    )
+    @app_commands.describe(user="The Discord user to unfollow on Letterboxd")
+    async def unfollow(interaction: discord.Interaction, user: discord.User) -> None:
+        if await _refuse_non_admin(interaction):
             return
         # Waits for any running poll to finish, which can take a while.
-        await interaction.response.defer(thinking=True)
-        removed = await job.unfollow(username)
-        await interaction.followup.send(
-            unfollowed_reply(username) if removed else not_followed_reply(username)
-        )
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        username = await job.unfollow(user.id)
+        if username is None:
+            reply = not_linked_reply(user.id)
+        else:
+            reply = unfollowed_reply(username, user.id)
+            if not await _announce(
+                unfollow_announcement(username, user.id),
+                f"Unfollowed Letterboxd member '{username}'",
+            ):
+                reply += not_announced_note("unfollow")
+        await interaction.followup.send(reply, ephemeral=True, allowed_mentions=NO_PINGS)
 
+
+def _register_subscription_commands(
+    tree: app_commands.CommandTree,
+    guild: discord.Object,
+    letterboxd_subscribers: LetterboxdSubscriberStore,
+) -> None:
     @tree.command(
         name="subscribe-letterboxd",
         description="Get @mentioned about every followed member's new Letterboxd activity",
@@ -123,6 +180,15 @@ def register_letterboxd_commands(
             "You won't be @mentioned about Letterboxd activity any more.", ephemeral=True
         )
 
+
+def _register_member_commands(
+    tree: app_commands.CommandTree,
+    guild: discord.Object,
+    job: LetterboxdJob,
+    notifier: Notifier,
+) -> None:
+    """Commands about Followed members, named by their Discord user."""
+
     @tree.command(
         name="followed-letterboxd-members",
         description="List the Letterboxd members whose diaries are posted here",
@@ -130,34 +196,37 @@ def register_letterboxd_commands(
     )
     async def followed_members(interaction: discord.Interaction) -> None:
         await interaction.response.send_message(
-            followed_members_reply(await job.followed_members()),
-            allowed_mentions=discord.AllowedMentions.none(),
+            followed_members_reply(await job.followed_members()), allowed_mentions=NO_PINGS
         )
 
     @tree.command(
         name="refresh-letterboxd",
-        description="Check a followed member's diary now and post anything new",
+        description="Check a Discord user's Letterboxd diary now and post anything new",
         guild=guild,
     )
-    @app_commands.describe(member="The followed member's Letterboxd username")
-    async def refresh(interaction: discord.Interaction, member: UsernameInput) -> None:
+    @app_commands.describe(user="The Discord user whose Letterboxd diary to check")
+    async def refresh(interaction: discord.Interaction, user: discord.User) -> None:
         # Fetching can overrun the 3-second window, and may wait on a poll.
         await interaction.response.defer(ephemeral=True, thinking=True)
-        outcome = await job.refresh(member, notifier)
-        await interaction.followup.send(refresh_reply(outcome), ephemeral=True)
+        outcome = await job.refresh(user.id, notifier)
+        await interaction.followup.send(
+            refresh_reply(outcome), ephemeral=True, allowed_mentions=NO_PINGS
+        )
 
     @tree.command(
         name="letterboxd-user",
-        description="Show a Letterboxd member's profile page",
+        description="Show a Discord user's Letterboxd profile page",
         guild=guild,
     )
-    @app_commands.describe(username="Their Letterboxd username, followed or not")
-    async def letterboxd_user(interaction: discord.Interaction, username: UsernameInput) -> None:
-        link = profile_reply(username)
-        if link is None:
-            await interaction.response.send_message(INVALID_USERNAME_REPLY, ephemeral=True)
+    @app_commands.describe(user="The Discord user whose Letterboxd profile to show")
+    async def letterboxd_user(interaction: discord.Interaction, user: discord.User) -> None:
+        member = await job.member_for(user.id)
+        if member is None:
+            await interaction.response.send_message(
+                not_linked_reply(user.id), ephemeral=True, allowed_mentions=NO_PINGS
+            )
             return
-        await interaction.response.send_message(link)
+        await interaction.response.send_message(profile_reply(member.username))
 
 
 def register_letterboxd_test_command(

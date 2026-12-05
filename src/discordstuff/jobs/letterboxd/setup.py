@@ -12,6 +12,7 @@ from discordstuff.jobs.letterboxd.discord.commands import (
     register_letterboxd_commands,
     register_letterboxd_test_command,
 )
+from discordstuff.jobs.letterboxd.discord.display_names import GuildDisplayNames
 from discordstuff.jobs.letterboxd.discord.publisher import DiscordActivityPublisher
 from discordstuff.jobs.letterboxd.discord.star_icons import StarIconSource
 from discordstuff.jobs.letterboxd.job import LetterboxdJob
@@ -38,9 +39,15 @@ def build_letterboxd_job(
     letterboxd_subscribers = LetterboxdSubscriberRepository(pool)
     if not config.omdb_api_key:
         logger.info("OMDB_API_KEY not set: second opinions show Letterboxd's average only")
+    if not config.admin_list:
+        logger.warning("ADMIN_LIST is empty: nobody can follow or unfollow Letterboxd members")
     star_icons = StarIconSource(discord_client)
     publisher = DiscordActivityPublisher(
-        discord_client, config.discord_channel_id, letterboxd_subscribers, star_icons
+        discord_client,
+        config.discord_channel_id,
+        letterboxd_subscribers,
+        star_icons,
+        GuildDisplayNames(discord_client),
     )
     job = LetterboxdJob(
         client=LetterboxdClient(),
@@ -56,6 +63,7 @@ def build_letterboxd_job(
         letterboxd_subscribers,
         publisher,
         notifier,
+        config.admin_list,
     )
     if config.is_dev:
         register_letterboxd_test_command(discord_client.tree, discord_client.guild, star_icons)

@@ -6,13 +6,15 @@ import asyncpg
 from discordstuff.jobs.letterboxd.models import FollowedMember, SeenEntry
 
 _MEMBER_COLUMNS = (
-    "username, seeded_at, checked_at, flagged_at, consecutive_failures, failure_alerted"
+    "username, discord_user_id, seeded_at, checked_at, flagged_at, consecutive_failures, "
+    "failure_alerted"
 )
 
 
 def _to_member(row: asyncpg.Record) -> FollowedMember:
     return FollowedMember(
         username=row["username"],
+        discord_user_id=row["discord_user_id"],
         seeded_at=row["seeded_at"],
         checked_at=row["checked_at"],
         flagged_at=row["flagged_at"],
@@ -33,8 +35,9 @@ def _seen_rows(username: str, entries: Sequence[SeenEntry]) -> list[tuple[str, i
 
 
 class FollowedMemberRepository:
-    """Followed members, their failure state, and the Diary entries already seen
-    for each. Usernames are stored lowercase."""
+    """Followed members, the Discord user each is linked to, their failure
+    state, and the Diary entries already seen for each. Usernames are stored
+    lowercase."""
 
     def __init__(self, pool: asyncpg.Pool):
         self._pool = pool
@@ -54,18 +57,30 @@ class FollowedMemberRepository:
             )
             return _to_member(row) if row else None
 
+    async def get_by_discord_user(self, discord_user_id: int) -> FollowedMember | None:
+        async with self._pool.acquire() as conn:
+            row = await conn.fetchrow(
+                f"SELECT {_MEMBER_COLUMNS} FROM letterboxd_followed_members "
+                "WHERE discord_user_id = $1",
+                discord_user_id,
+            )
+            return _to_member(row) if row else None
+
     async def add_seeded(self, member: FollowedMember, entries: Sequence[SeenEntry]) -> bool:
         """Stores the member and every current Diary entry as seen, in one
-        transaction. Returns False, storing nothing, if already followed."""
+        transaction. Returns False, storing nothing, if the username is already
+        followed or the Discord user already linked."""
         async with self._pool.acquire() as conn, conn.transaction():
             inserted = await conn.fetchval(
                 """
-                INSERT INTO letterboxd_followed_members (username, seeded_at, checked_at)
-                VALUES ($1, $2, $3)
-                ON CONFLICT (username) DO NOTHING
+                INSERT INTO letterboxd_followed_members
+                    (username, discord_user_id, seeded_at, checked_at)
+                VALUES ($1, $2, $3, $4)
+                ON CONFLICT DO NOTHING
                 RETURNING username
                 """,
                 member.username,
+                member.discord_user_id,
                 member.seeded_at,
                 member.checked_at,
             )
@@ -74,14 +89,15 @@ class FollowedMemberRepository:
             await conn.executemany(_UPSERT_SEEN_ENTRY, _seen_rows(member.username, entries))
             return True
 
-    async def remove(self, username: str) -> bool:
-        """Deletes the member and, by cascade, their seen entries."""
+    async def remove(self, discord_user_id: int) -> str | None:
+        """Deletes the member linked to the Discord user and, by cascade, their
+        seen entries. Returns their username, or None if nobody was linked."""
         async with self._pool.acquire() as conn:
-            deleted = await conn.fetchval(
-                "DELETE FROM letterboxd_followed_members WHERE username = $1 RETURNING username",
-                username,
+            return await conn.fetchval(
+                "DELETE FROM letterboxd_followed_members WHERE discord_user_id = $1 "
+                "RETURNING username",
+                discord_user_id,
             )
-            return deleted is not None
 
     async def save_health(self, member: FollowedMember) -> None:
         async with self._pool.acquire() as conn:

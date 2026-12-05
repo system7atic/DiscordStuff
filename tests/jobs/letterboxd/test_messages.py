@@ -161,3 +161,23 @@ def test_text_over_discords_embed_limits_is_shortened_so_the_post_is_not_refused
 
 def test_no_activity_means_no_messages():
     assert build_activity_messages([], [111]) == []
+
+
+def test_the_author_line_uses_the_linked_members_server_nickname_when_known():
+    named = replace(_activity("alex", 1, member_name="Alex Example"), discord_name="Ally")
+    unnamed = _activity("sam", 2, member_name="Sam Sample")
+
+    embeds = _embeds(build_activity_messages([named, unnamed], []))
+
+    assert [embed.author.name for embed in embeds] == ["Ally watched", "Sam Sample watched"]
+    # The link still goes to their Letterboxd profile.
+    assert embeds[0].author.url == "https://letterboxd.com/alex/"
+
+
+def test_members_are_ordered_by_the_name_shown_on_their_cards():
+    zed = replace(_activity("alex", 1, member_name="Alex Example"), discord_name="Zed")
+    sam = _activity("sam", 2, member_name="Sam Sample")
+
+    embeds = _embeds(build_activity_messages([zed, sam], []))
+
+    assert [embed.author.name for embed in embeds] == ["Sam Sample watched", "Zed watched"]

@@ -1,5 +1,6 @@
+import asyncio
 import logging
-from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Collection, Sequence
 from dataclasses import replace
 from typing import Any, Protocol
 
@@ -16,6 +17,9 @@ logger = logging.getLogger(__name__)
 # Discord's answer to a message it will never accept as sent (an invalid form
 # body). Anything else, such as a 5xx or a permissions error, can recover.
 HTTP_BAD_REQUEST = 400
+# The most posting waits on server nicknames before falling back to Letterboxd
+# names, since it runs while the job holds its lock.
+NAME_LOOKUP_DEADLINE_SECONDS = 10
 
 SendMessage = Callable[..., Awaitable[Any]]
 
@@ -26,6 +30,46 @@ class LetterboxdSubscriberSource(Protocol):
 
 class StarIconProvider(Protocol):
     async def get(self) -> StarIcons: ...
+
+
+class DisplayNameSource(Protocol):
+    async def lookup(self, user_ids: Collection[int]) -> dict[int, str]:
+        """User ID to server display name, leaving out anyone not found."""
+        ...
+
+
+async def _lookup_names(display_names: DisplayNameSource, user_ids: set[int]) -> dict[int, str]:
+    """Best effort, so a slow or broken lookup never costs a post: on a timeout
+    or any error, every card uses the Letterboxd name."""
+    if not user_ids:
+        return {}
+    try:
+        return await asyncio.wait_for(display_names.lookup(user_ids), NAME_LOOKUP_DEADLINE_SECONDS)
+    except TimeoutError:
+        logger.warning(
+            "Server nicknames took over %ds, posting with Letterboxd names",
+            NAME_LOOKUP_DEADLINE_SECONDS,
+        )
+    except Exception:
+        logger.exception("Server nickname lookup failed, posting with Letterboxd names")
+    return {}
+
+
+async def with_discord_names(
+    activities: Sequence[Activity], display_names: DisplayNameSource
+) -> list[Activity]:
+    """Each Activity with its linked Discord user's server nickname, for the
+    card's author line."""
+    user_ids = {a.discord_user_id for a in activities if a.discord_user_id is not None}
+    names = await _lookup_names(display_names, user_ids)
+    return [
+        (
+            replace(activity, discord_name=names.get(activity.discord_user_id))
+            if activity.discord_user_id is not None
+            else activity
+        )
+        for activity in activities
+    ]
 
 
 async def _try_send(send: SendMessage, message: ActivityMessage) -> str | None:
@@ -83,17 +127,20 @@ class DiscordActivityPublisher:
         channel_id: int,
         letterboxd_subscribers: LetterboxdSubscriberSource,
         star_icons: StarIconProvider,
+        display_names: DisplayNameSource,
     ):
         self._discord = discord_client
         self._channel_id = channel_id
         self._letterboxd_subscribers = letterboxd_subscribers
         self._star_icons = star_icons
+        self._display_names = display_names
 
     async def publish(self, activities: Sequence[Activity]) -> AsyncGenerator[PostResult, None]:
         channel = await self._channel()
         subscriber_ids = await self._letterboxd_subscribers.list_all()
         icons = await self._star_icons.get()
-        messages = build_activity_messages(activities, subscriber_ids, icons)
+        named = await with_discord_names(activities, self._display_names)
+        messages = build_activity_messages(named, subscriber_ids, icons)
         async for result in post_activity_messages(channel.send, messages):
             yield result
         logger.info(
