@@ -10,7 +10,7 @@ See `CONTEXT.md` for the glossary (Notifier, Job, Theatre, Bookable, etc.).
 src/discordstuff/
 ├── config.py            # env-driven, immutable Config
 ├── main.py               # entrypoint: wires everything together
-├── scheduler.py          # generic JobScheduler — runs enabled jobs on an interval
+├── scheduler.py          # generic JobScheduler — one loop per enabled job, each on its own interval
 ├── notifications/
 │   ├── base.py           # Notifier protocol (the "black box")
 │   └── discord/
@@ -22,26 +22,33 @@ src/discordstuff/
 │       └── notifier.py   # DiscordNotifier
 ├── jobs/
 │   ├── base.py           # Job protocol
-│   └── cineplex/         # first Job: Cineplex ticket-availability alerts
-│       ├── client.py          # Cineplex API wrapper
-│       ├── bookable_movies.py # movie/batch domain types, grouping logic + per-theatre listing
-│       └── job.py
+│   ├── cineplex/         # first Job: Cineplex ticket-availability alerts
+│   │   ├── client.py          # Cineplex API wrapper
+│   │   ├── bookable_movies.py # movie/batch domain types, grouping logic + per-theatre listing
+│   │   └── job.py
+│   └── letterboxd/       # second Job: followed members' Letterboxd diary activity
+│       ├── client.py, feed.py # RSS fetching and parsing
+│       ├── dedupe.py          # what counts as Activity
+│       ├── job.py             # polling, follow, refresh (+ health.py, rate_limits.py)
+│       ├── setup.py           # builds the job and registers its commands
+│       └── discord/           # its own cards, publisher and slash commands
 ├── repository/
-│   └── cineplex/
-│       ├── bookable_movie_subscribers.py # bookable_movie_subscribers persistence
-│       └── notified_movies.py            # notified_movies persistence
+│   ├── cineplex/
+│   │   ├── bookable_movie_subscribers.py # bookable_movie_subscribers persistence
+│   │   └── notified_movies.py            # notified_movies persistence
+│   └── letterboxd/       # followed members, seen entries, Letterboxd subscribers
 └── db/
     ├── connection.py      # asyncpg pool + migration runner
     └── migrations/
 ```
 
-Adding a new Job means adding a new package under `jobs/` and registering it in `main.py`'s `build_jobs`. It only needs to accept a `Notifier` in `run()` — it never talks to Discord directly.
+Adding a new Job means adding a new package under `jobs/` and registering it in `main.py`. It only needs to accept a `Notifier` in `run()`. The Letterboxd job shows the pattern for a Job with its own Discord messages and commands: they live in its own package, built on the generic `DiscordClient`, so it never depends on another Job's code.
 
 ## Running
 
 Two deployments of this project are expected: your own machine, pointed at a test Discord server, for development; and a separate server, pointed at the real Discord server, for prod. Each is a fully independent stack — its own `.env`, its own `db_data` volume, its own bot token/channel.
 
-`ENABLED_JOBS` in `.env` is a comma-separated list. Clear it (or remove `cineplex` from it) to turn a job off without touching code.
+`ENABLED_JOBS` in `.env` is a comma-separated list, e.g. `cineplex,letterboxd`. Remove a job from it to turn that job off without touching code.
 
 `APP_ENV` in `.env` should be `dev` or `prod` (defaults to `prod` if unset). Dev-only slash commands like `/test-bookable-movies` are only registered when it's `dev`, so they never show up on the real bot.
 
@@ -77,6 +84,24 @@ To publish a new image after a code change (from your dev machine): `make push`.
 ## Cineplex job
 
 Tracks which movies become newly bookable at a fixed, small set of watched theatres and posts a Discord message for each one. Runs hourly, filtering out special-event listings and international/subtitled releases so subscribers only hear about things they'd actually want to book. Needs no configuration — the watched theatres, exclusion rules, and notified-movie tracking all live under `src/discordstuff/jobs/cineplex/`. While the job is enabled, `/get-bookable-movies` posts a theatre's current list on demand, without affecting alerts.
+
+## Letterboxd job
+
+Posts new diary activity from a server-wide list of followed Letterboxd members: new diary entries, rewatches, and reviews added to existing entries. It polls each member's public RSS feed every `LETTERBOXD_INTERVAL_SECONDS` (default 1800), and is entirely separate from the Cineplex job, so it can be turned on or off without affecting it.
+
+- `/follow-letterboxd-member <username> <@user>` follows a Letterboxd member and links them to their Discord user (up to 25); `/unfollow-letterboxd-member <@user>` undoes it. Only the Discord users in `ADMIN_LIST` can run them. Everyone can see them; anyone else who tries gets a private "only the bot's admins" reply. Each Discord user is linked to at most one Letterboxd member, and each member to one Discord user. Following is silent: only entries logged afterwards are posted.
+- `/subscribe-letterboxd` and `/unsubscribe-letterboxd` opt in or out of being @mentioned on every post. Activity is posted whether or not anyone's subscribed.
+- `/followed-letterboxd-members` lists who's followed and their linked member, marking anyone whose feed has gone missing.
+- `/refresh-letterboxd <@user>` checks one member now and posts anything new, instead of waiting for the next poll. Its Letterboxd requests share a limit of 100 a minute across the server with `/film`, only to stop a runaway script.
+- `/letterboxd-user <@user>` links that Discord user's Letterboxd profile, which Discord shows as a preview. Only works for linked Followed members.
+- `/film <title> [year]` links a film's Letterboxd page, which Discord previews. Letterboxd's own search blocks bots, so the title goes to OMDb for the film's IMDb ID, and Letterboxd's `/imdb/<id>/` address leads to the page. An exact title wins ("Dune" is the 2021 film; add `1984` for the original), then up to 3 of OMDb's search results, which also takes part of a title. Each Letterboxd request counts against the same 100-a-minute limit as `/refresh-letterboxd`. Only registered when `OMDB_API_KEY` is set. If lookups fail 3 times in a row (a bad or expired key, OMDb's daily limit, or Letterboxd blocking the bot), `ALERT_LIST` is DMed once, and again when they work.
+- `/test-letterboxd` (dev only) previews the card layout with fabricated data.
+
+Each card is headed with the linked member's server nickname ("Alex watched"), falling back to their Letterboxd display name if they've left the server or the lookup fails.
+
+Easter egg: some members rate everything five stars, which says nothing about the film. Their cards get a second opinion: a snarky remark (shuffled so none repeats until all have been used) and what everyone else rated it, one site per line: Letterboxd's average, a link to the film's IMDb page, and IMDb, Rotten Tomatoes and Metacritic scores via OMDb when `OMDB_API_KEY` is set. Lookups are skipped while Letterboxd has asked the bot to slow down, and are dropped after 30 seconds. The members are listed in `SECOND_OPINION_MEMBERS` and the remarks live in `jobs/letterboxd/second_opinion/remarks.py`. A lookup that fails only costs the card its second opinion, never the post.
+
+Feed failures are DMed to `ALERT_LIST`: once when a member's feed returns 404, and once after 3 failed polls in a row, with a follow-up when it recovers. Every member is polled every cycle, so one broken feed never stops the rest. If every fetch in a cycle fails, that's one "Letterboxd is failing for every member" DM rather than one per member. A post Discord refuses outright is skipped and DMed rather than retried forever.
 
 ## Development
 

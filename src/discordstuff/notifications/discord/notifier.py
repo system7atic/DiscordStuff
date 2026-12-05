@@ -13,6 +13,7 @@ from discordstuff.jobs.cineplex.client import CineplexClient
 from discordstuff.jobs.cineplex.theatres import WatchedTheatre
 from discordstuff.notifications.base import BookableMoviesSendError, Notification
 from discordstuff.notifications.discord.builder import build_discord_client
+from discordstuff.notifications.discord.client import DiscordClient
 from discordstuff.notifications.discord.messages import build_batch_messages, build_failure_message
 from discordstuff.repository.cineplex.bookable_movie_subscribers import (
     BookableMovieSubscriberRepository,
@@ -68,6 +69,12 @@ class DiscordNotifier:
         self._channel_id = config.discord_channel_id
         self._alert_list = config.alert_list
         self._subscribers = subscribers
+
+    @property
+    def discord_client(self) -> DiscordClient:
+        """The shared client, so other Jobs can register their own commands and
+        post through it without going through this notifier."""
+        return self._discord
 
     async def start(self) -> None:
         await self._discord.start(self._token)

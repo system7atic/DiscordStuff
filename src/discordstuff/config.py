@@ -1,6 +1,8 @@
 import os
 from dataclasses import dataclass
 
+DEFAULT_LETTERBOXD_INTERVAL_SECONDS = 1800
+
 
 @dataclass(frozen=True)
 class Config:
@@ -12,6 +14,12 @@ class Config:
     job_interval_seconds: int
     alert_list: frozenset[int]
     is_dev: bool
+    # Discord users allowed to follow and unfollow Letterboxd members.
+    admin_list: frozenset[int] = frozenset()
+    letterboxd_interval_seconds: int = DEFAULT_LETTERBOXD_INTERVAL_SECONDS
+    # Optional: adds IMDb, Rotten Tomatoes and Metacritic to Letterboxd second
+    # opinions. Without it they show Letterboxd's average only.
+    omdb_api_key: str | None = None
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -24,10 +32,18 @@ class Config:
             job_interval_seconds=_parse_int(
                 "JOB_INTERVAL_SECONDS", os.environ.get("JOB_INTERVAL_SECONDS", "3600")
             ),
-            alert_list=_parse_alert_list(os.environ.get("ALERT_LIST", "")),
+            alert_list=_parse_user_ids("ALERT_LIST", os.environ.get("ALERT_LIST", "")),
+            admin_list=_parse_user_ids("ADMIN_LIST", os.environ.get("ADMIN_LIST", "")),
             # Defaults to prod so a missing APP_ENV never accidentally exposes
             # dev-only commands (like /test-bookable-movies) on the real bot.
             is_dev=os.environ.get("APP_ENV", "prod").strip().lower() == "dev",
+            letterboxd_interval_seconds=_parse_int(
+                "LETTERBOXD_INTERVAL_SECONDS",
+                os.environ.get(
+                    "LETTERBOXD_INTERVAL_SECONDS", str(DEFAULT_LETTERBOXD_INTERVAL_SECONDS)
+                ),
+            ),
+            omdb_api_key=os.environ.get("OMDB_API_KEY", "").strip() or None,
         )
 
 
@@ -42,14 +58,15 @@ def _parse_int(name: str, raw: str) -> int:
     try:
         return int(raw.strip())
     except ValueError:
-        raise ValueError(f"Environment variable {name} must be a whole number, got {raw!r}") from None
+        raise ValueError(
+            f"Environment variable {name} must be a whole number, got {raw!r}"
+        ) from None
 
 
 def _parse_enabled_jobs(raw: str) -> frozenset[str]:
     return frozenset(name.strip() for name in raw.split(",") if name.strip())
 
 
-def _parse_alert_list(raw: str) -> frozenset[int]:
-    return frozenset(
-        _parse_int("ALERT_LIST", user_id) for user_id in raw.split(",") if user_id.strip()
-    )
+def _parse_user_ids(name: str, raw: str) -> frozenset[int]:
+    """A comma-separated list of Discord user IDs."""
+    return frozenset(_parse_int(name, user_id) for user_id in raw.split(",") if user_id.strip())

@@ -95,3 +95,43 @@ def test_from_env_names_alert_list_when_a_user_id_is_malformed(monkeypatch):
 
     with pytest.raises(ValueError, match="ALERT_LIST"):
         Config.from_env()
+
+
+def test_from_env_defaults_letterboxd_interval_to_half_an_hour(monkeypatch):
+    _set_required_env(monkeypatch)
+    monkeypatch.delenv("LETTERBOXD_INTERVAL_SECONDS", raising=False)
+
+    assert Config.from_env().letterboxd_interval_seconds == 1800
+
+
+def test_from_env_reads_letterboxd_interval(monkeypatch):
+    _set_required_env(monkeypatch)
+    monkeypatch.setenv("LETTERBOXD_INTERVAL_SECONDS", "900")
+
+    assert Config.from_env().letterboxd_interval_seconds == 900
+
+
+def test_from_env_parses_admin_list_separately_from_alert_list(monkeypatch):
+    _set_required_env(monkeypatch)
+    monkeypatch.setenv("ALERT_LIST", "111")
+    monkeypatch.setenv("ADMIN_LIST", " 222,333 ,")
+
+    config = Config.from_env()
+
+    assert config.admin_list == frozenset({222, 333})
+    assert config.alert_list == frozenset({111})
+
+
+def test_from_env_defaults_admin_list_to_nobody(monkeypatch):
+    _set_required_env(monkeypatch)
+    monkeypatch.delenv("ADMIN_LIST", raising=False)
+
+    assert Config.from_env().admin_list == frozenset()
+
+
+def test_from_env_names_admin_list_when_a_user_id_is_malformed(monkeypatch):
+    _set_required_env(monkeypatch)
+    monkeypatch.setenv("ADMIN_LIST", "111,@daniel")
+
+    with pytest.raises(ValueError, match="ADMIN_LIST"):
+        Config.from_env()
