@@ -14,10 +14,8 @@ import httpx
 
 from discordstuff.errors import describe_exception
 from discordstuff.jobs.letterboxd.client import (
-    MAX_REDIRECTS,
-    REQUEST_TIMEOUT_SECONDS,
-    USER_AGENT,
     RateLimitedError,
+    bot_http_client,
     retry_after_seconds,
 )
 from discordstuff.jobs.letterboxd.models import (
@@ -27,11 +25,11 @@ from discordstuff.jobs.letterboxd.models import (
     PERCENT_SCALE,
     FilmRatings,
 )
+from discordstuff.jobs.letterboxd.omdb import OMDB_URL, is_answer
 
 logger = logging.getLogger(__name__)
 
 FILM_PAGE_URL = "https://letterboxd.com/film/{slug}/"
-OMDB_URL = "https://www.omdbapi.com/"
 # A Diary entry's link is letterboxd.com/<member>/film/<slug>/ (plus /1/ and so
 # on for a repeat viewing); the slug names the film.
 _FILM_SLUG = re.compile(r"^https://letterboxd\.com/[^/]+/film/(?P<slug>[a-z0-9-]+)/")
@@ -102,7 +100,7 @@ def parse_omdb(body: str) -> FilmRatings:
     """IMDb, Rotten Tomatoes and Metacritic scores from an OMDb response. A
     film OMDb doesn't know, or a score it lacks ("N/A"), is left out."""
     data = json.loads(body)
-    if not isinstance(data, dict) or data.get("Response") != "True":
+    if not is_answer(data):
         return FilmRatings()
     by_source = {
         rating.get("Source"): str(rating.get("Value", ""))
@@ -128,6 +126,9 @@ def parse_omdb(body: str) -> FilmRatings:
 
 
 class FilmRatingsClient:
+    """Its requests retry a failed connection (`bot_http_client`); that, like
+    everything here, stays within the 30 seconds a cycle gives second opinions."""
+
     def __init__(self, omdb_api_key: str | None, transport: httpx.AsyncBaseTransport | None = None):
         self._omdb_api_key = omdb_api_key
         self._transport = transport
@@ -137,13 +138,7 @@ class FilmRatingsClient:
         if slug is None:
             logger.warning("Can't tell which film %r is, so no second opinion", entry_link)
             return FilmRatings()
-        async with httpx.AsyncClient(
-            headers={"User-Agent": USER_AGENT},
-            timeout=REQUEST_TIMEOUT_SECONDS,
-            follow_redirects=True,
-            max_redirects=MAX_REDIRECTS,
-            transport=self._transport,
-        ) as http_client:
+        async with bot_http_client(self._transport) as http_client:
             page = await self._film_page(http_client, slug)
             ratings = FilmRatings(letterboxd=page.letterboxd_average, imdb_id=page.imdb_id)
             if page.imdb_id and self._omdb_api_key:

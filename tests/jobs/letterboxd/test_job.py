@@ -422,7 +422,7 @@ async def test_refresh_is_capped_at_a_hundred_feed_requests_per_rolling_minute(h
     allowed = await harness.refresh("alex")
 
     assert capped == RefreshOutcome(
-        RefreshStatus.TOO_MANY_REFRESHES, discord_id("alex"), retry_in_seconds=10
+        RefreshStatus.TOO_MANY_LOOKUPS, discord_id("alex"), retry_in_seconds=10
     )
     assert allowed.status is RefreshStatus.NOTHING_NEW
 

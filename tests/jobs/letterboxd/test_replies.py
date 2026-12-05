@@ -54,11 +54,9 @@ def test_refreshing_an_unlinked_discord_user_says_an_admin_can_link_them():
 
 
 def test_the_refresh_cap_reply_states_the_limit_and_the_wait():
-    reply = refresh_reply(
-        RefreshOutcome(RefreshStatus.TOO_MANY_REFRESHES, ALEX, retry_in_seconds=23)
-    )
+    reply = refresh_reply(RefreshOutcome(RefreshStatus.TOO_MANY_LOOKUPS, ALEX, retry_in_seconds=23))
 
-    assert reply == "Only 100 refreshes a minute, try again in 23s."
+    assert reply == "The bot's Letterboxd lookups are limited to 100 a minute, try again in 23s."
 
 
 def test_a_rate_limited_follow_or_refresh_says_when_to_retry():
@@ -150,3 +148,40 @@ def test_the_refresh_window_wording_follows_the_window():
     assert describe_window(timedelta(minutes=1)) == "a minute"
     assert describe_window(timedelta(minutes=5)) == "every 5 minutes"
     assert describe_window(timedelta(seconds=90)) == "every 90 seconds"
+
+
+def test_film_replies():
+    from discordstuff.jobs.letterboxd.discord.replies import film_reply
+    from discordstuff.jobs.letterboxd.film_search import (
+        FilmMatch,
+        FilmOutcome,
+        FilmQuery,
+        FilmStatus,
+    )
+
+    dune = FilmQuery("dune")
+    match = FilmMatch("Dune", "2021", "tt1160419")
+    found = FilmOutcome(FilmStatus.FOUND, match, "https://letterboxd.com/film/dune-2021/")
+
+    assert film_reply(found, dune) == "https://letterboxd.com/film/dune-2021/"
+    assert film_reply(FilmOutcome(FilmStatus.NOT_FOUND), FilmQuery("dnue", 2021)) == (
+        "Couldn't find a film called **dnue (2021)**. Check the spelling, or try part of the title."
+    )
+    assert film_reply(FilmOutcome(FilmStatus.TOO_VAGUE), FilmQuery("a")) == (
+        "**a** matches too many films. Add more of the title, or the year."
+    )
+    assert film_reply(FilmOutcome(FilmStatus.NOT_ON_LETTERBOXD, match), dune) == (
+        "Found **Dune (2021)**, but Letterboxd doesn't have a page for it."
+    )
+    assert film_reply(FilmOutcome(FilmStatus.BACKING_OFF, retry_in_seconds=30), dune) == (
+        "Letterboxd asked us to slow down, try again in 30s."
+    )
+    assert film_reply(FilmOutcome(FilmStatus.UNAVAILABLE), dune) == (
+        "Couldn't look that film up right now, try again shortly."
+    )
+    assert film_reply(FilmOutcome(FilmStatus.UNAVAILABLE, admins_told=True), dune) == (
+        "Film lookups aren't working right now. The bot's admins have been told."
+    )
+    assert film_reply(FilmOutcome(FilmStatus.TOO_MANY_LOOKUPS, retry_in_seconds=9), dune) == (
+        "The bot's Letterboxd lookups are limited to 100 a minute, try again in 9s."
+    )

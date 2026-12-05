@@ -37,7 +37,8 @@ class RefreshStatus(Enum):
     NOT_POSTED = auto()
     # The Discord user isn't linked to any Followed member.
     NOT_LINKED = auto()
-    TOO_MANY_REFRESHES = auto()
+    # Over the server-wide cap on commands' Letterboxd requests.
+    TOO_MANY_LOOKUPS = auto()
     BACKING_OFF = auto()
     FAILED = auto()
 

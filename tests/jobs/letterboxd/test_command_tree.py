@@ -8,6 +8,7 @@ from dataclasses import replace
 import pytest
 
 from discordstuff.jobs.letterboxd.discord.commands import (
+    register_film_command,
     register_letterboxd_commands,
     register_letterboxd_test_command,
 )
@@ -35,7 +36,7 @@ NAME_PATTERN = re.compile(r"^[-_\w]{1,32}$")
 MAX_DESCRIPTION = 100
 
 
-def _build_tree(is_dev: bool):
+def _build_tree(is_dev: bool, with_film: bool = True):
     config = replace(CONFIG, enabled_jobs=frozenset({"cineplex", "letterboxd"}), is_dev=is_dev)
     discord_client = build_discord_client(config, subscribers=None, cineplex_client=None)
     register_letterboxd_commands(
@@ -47,6 +48,8 @@ def _build_tree(is_dev: bool):
         notifier=None,
         admin_ids=frozenset(),
     )
+    if with_film:
+        register_film_command(discord_client.tree, discord_client.guild, films=None)
     if is_dev:
         register_letterboxd_test_command(
             discord_client.tree, discord_client.guild, StarIconSource(discord_client)
@@ -59,7 +62,7 @@ def test_both_jobs_commands_register_together_and_are_valid_for_discord():
     commands = discord_client.tree.get_commands(guild=discord_client.guild)
     names = {command.name for command in commands}
 
-    assert LETTERBOXD_COMMANDS | CINEPLEX_COMMANDS | {"test-letterboxd"} <= names
+    assert LETTERBOXD_COMMANDS | CINEPLEX_COMMANDS | {"test-letterboxd", "film"} <= names
     for command in commands:
         payload = command.to_dict(discord_client.tree)
         assert NAME_PATTERN.match(payload["name"]), payload["name"]
@@ -87,7 +90,7 @@ def _only_option(discord_client, command_name: str) -> dict:
 
 
 # Discord's option types.
-STRING, USER = 3, 6
+STRING, INTEGER, USER = 3, 4, 6
 
 
 def test_follow_takes_a_letterboxd_username_and_a_discord_user():
@@ -124,3 +127,21 @@ def test_every_letterboxd_command_is_visible_to_everyone():
     for name in LETTERBOXD_COMMANDS:
         command = discord_client.tree.get_command(name, guild=discord_client.guild)
         assert command.to_dict(discord_client.tree)["default_member_permissions"] is None, name
+
+
+def test_film_takes_a_title_and_an_optional_year():
+    discord_client = _build_tree(is_dev=False)
+    command = discord_client.tree.get_command("film", guild=discord_client.guild)
+
+    options = command.to_dict(discord_client.tree)["options"]
+
+    assert [(o["name"], o["type"], o["required"]) for o in options] == [
+        ("title", STRING, True),
+        ("year", INTEGER, False),
+    ]
+
+
+def test_film_is_left_out_without_an_omdb_key():
+    discord_client = _build_tree(is_dev=False, with_film=False)
+
+    assert discord_client.tree.get_command("film", guild=discord_client.guild) is None

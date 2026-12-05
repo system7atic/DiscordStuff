@@ -3,6 +3,7 @@
 import discord
 
 from discordstuff.jobs.letterboxd.client import PROFILE_URL
+from discordstuff.jobs.letterboxd.film_search import FilmOutcome, FilmQuery, FilmStatus
 from discordstuff.jobs.letterboxd.job import MAX_FOLLOWED_MEMBERS
 from discordstuff.jobs.letterboxd.models import FollowedMember
 from discordstuff.jobs.letterboxd.outcomes import (
@@ -12,8 +13,8 @@ from discordstuff.jobs.letterboxd.outcomes import (
     RefreshStatus,
 )
 from discordstuff.jobs.letterboxd.rate_limits import (
-    MAX_REFRESHES_PER_WINDOW,
-    REFRESH_WINDOW_WORDING,
+    LOOKUP_WINDOW_WORDING,
+    MAX_LOOKUPS_PER_WINDOW,
 )
 
 INVALID_USERNAME_REPLY = "That isn't a Letterboxd username. Use just the name, like `davevis`."
@@ -21,8 +22,9 @@ NOT_ADMIN_REPLY = "Only the bot's admins can follow and unfollow Letterboxd memb
 BOT_USER_REPLY = "That's a bot. Link the Letterboxd member to a person instead."
 
 
-def _name(username: str) -> str:
-    return f"**{discord.utils.escape_markdown(username)}**"
+def _bold(text: str) -> str:
+    """A username or film title, escaped so its own characters can't format."""
+    return f"**{discord.utils.escape_markdown(text)}**"
 
 
 def _mention(discord_user_id: int) -> str:
@@ -35,13 +37,20 @@ def _slow_down(retry_in_seconds: int) -> str:
     return f"Letterboxd asked us to slow down, try again in {retry_in_seconds}s."
 
 
+def _too_many_lookups(retry_in_seconds: int) -> str:
+    return (
+        f"The bot's Letterboxd lookups are limited to {MAX_LOOKUPS_PER_WINDOW} "
+        f"{LOOKUP_WINDOW_WORDING}, try again in {retry_in_seconds}s."
+    )
+
+
 def _unreachable(who: str) -> str:
     # Deliberately generic: the actual error goes to ALERT_LIST, not the channel.
     return f"Couldn't reach Letterboxd for {who}, try again shortly."
 
 
 def follow_reply(outcome: FollowOutcome) -> str:
-    name = _name(outcome.username)
+    name = _bold(outcome.username)
     user = _mention(outcome.discord_user_id)
     match outcome.status:
         case FollowStatus.FOLLOWED:
@@ -55,7 +64,7 @@ def follow_reply(outcome: FollowOutcome) -> str:
             return f"{name} is already followed."
         case FollowStatus.DISCORD_USER_TAKEN:
             return (
-                f"{user} is already linked to {_name(outcome.linked_username or '')}. "
+                f"{user} is already linked to {_bold(outcome.linked_username or '')}. "
                 "Unfollow them first."
             )
         case FollowStatus.TOO_MANY_MEMBERS:
@@ -98,7 +107,7 @@ def profile_reply(username: str) -> str:
 
 
 def unfollowed_reply(username: str, discord_user_id: int) -> str:
-    return f"Unfollowed {_name(username)} ({_mention(discord_user_id)}) on Letterboxd."
+    return f"Unfollowed {_bold(username)} ({_mention(discord_user_id)}) on Letterboxd."
 
 
 def not_linked_reply(discord_user_id: int) -> str:
@@ -123,11 +132,8 @@ def refresh_reply(outcome: RefreshOutcome) -> str:
                 f"{not_linked_reply(outcome.discord_user_id)} An admin can link them with "
                 "`/follow-letterboxd-member`."
             )
-        case RefreshStatus.TOO_MANY_REFRESHES:
-            return (
-                f"Only {MAX_REFRESHES_PER_WINDOW} refreshes {REFRESH_WINDOW_WORDING}, "
-                f"try again in {outcome.retry_in_seconds}s."
-            )
+        case RefreshStatus.TOO_MANY_LOOKUPS:
+            return _too_many_lookups(outcome.retry_in_seconds)
         case RefreshStatus.BACKING_OFF:
             return _slow_down(outcome.retry_in_seconds)
         case RefreshStatus.FAILED:
@@ -138,8 +144,35 @@ def followed_members_reply(members: list[FollowedMember]) -> str:
     if not members:
         return "Not following anyone on Letterboxd yet."
     lines = [
-        f"- {_name(member.username)} ({_mention(member.discord_user_id)})"
+        f"- {_bold(member.username)} ({_mention(member.discord_user_id)})"
         + (" (not found on Letterboxd)" if member.is_flagged else "")
         for member in members
     ]
     return "Following on Letterboxd:\n" + "\n".join(lines)
+
+
+BLANK_FILM_TITLE_REPLY = "Give a film title, like `/film past lives`."
+
+
+def film_reply(outcome: FilmOutcome, query: FilmQuery) -> str:
+    """A found film is its bare page link, which Discord previews."""
+    asked = _bold(query.describe())
+    match outcome.status:
+        case FilmStatus.FOUND if outcome.url is not None:
+            return outcome.url
+        case FilmStatus.NOT_FOUND:
+            return f"Couldn't find a film called {asked}. Check the spelling, or try part of the title."
+        case FilmStatus.TOO_VAGUE:
+            return f"{asked} matches too many films. Add more of the title, or the year."
+        case FilmStatus.NOT_ON_LETTERBOXD if outcome.match is not None:
+            film = _bold(f"{outcome.match.title} ({outcome.match.year})")
+            return f"Found {film}, but Letterboxd doesn't have a page for it."
+        case FilmStatus.BACKING_OFF:
+            return _slow_down(outcome.retry_in_seconds)
+        case FilmStatus.TOO_MANY_LOOKUPS:
+            return _too_many_lookups(outcome.retry_in_seconds)
+        case FilmStatus.UNAVAILABLE if outcome.admins_told:
+            return "Film lookups aren't working right now. The bot's admins have been told."
+        case FilmStatus.UNAVAILABLE:
+            return "Couldn't look that film up right now, try again shortly."
+    raise ValueError(f"No reply for film outcome {outcome}")

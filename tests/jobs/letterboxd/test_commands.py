@@ -258,3 +258,22 @@ def test_the_username_option_is_length_limited_so_a_huge_paste_cannot_break_a_re
     [option] = [option for option in options if option["name"] == "username"]
 
     assert option["max_length"] == MAX_USERNAME_INPUT_LENGTH
+
+
+async def test_a_blank_film_title_is_refused_privately_without_a_lookup():
+    from discordstuff.jobs.letterboxd.discord.commands import register_film_command
+    from discordstuff.jobs.letterboxd.discord.replies import BLANK_FILM_TITLE_REPLY
+    from discordstuff.jobs.letterboxd.film_search import FilmOutcome, FilmQuery
+
+    class NoLookups:
+        async def find(self, query: FilmQuery) -> FilmOutcome:
+            raise AssertionError("a blank title mustn't be looked up")
+
+    discord_client = _client()
+    register_film_command(discord_client.tree, discord_client.guild, NoLookups())
+    interaction = FakeInteraction()
+
+    await _command(discord_client, "film").callback(interaction, "   ", None)
+
+    assert interaction.replies == [BLANK_FILM_TITLE_REPLY]
+    assert interaction.reply_kwargs[0]["ephemeral"] is True

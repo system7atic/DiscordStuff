@@ -28,7 +28,7 @@ from discordstuff.jobs.letterboxd.posting import (
     PublishInterruptedError,
     PublishSummary,
 )
-from discordstuff.jobs.letterboxd.rate_limits import RateLimits
+from discordstuff.jobs.letterboxd.rate_limits import RateLimits, RefusalReason
 from discordstuff.notifications.base import Notification, Notifier
 
 logger = logging.getLogger(__name__)
@@ -91,7 +91,10 @@ class LetterboxdJob:
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         jitter: Callable[[], float] = random_jitter,
         decorator: ActivityDecorator | None = None,
+        limits: RateLimits | None = None,
     ):
+        """Pass `limits` to share them with anything else that requests
+        Letterboxd pages, so a 429 from any of them backs them all off."""
         self._client = client
         self._members = members
         self._clock = clock
@@ -99,7 +102,7 @@ class LetterboxdJob:
         self._jitter = jitter
         self._health = MemberHealth(members, clock)
         self._outage = LetterboxdOutage()
-        self._limits = RateLimits(clock)
+        self._limits = limits or RateLimits(clock)
         self._poster = ActivityPoster(publisher, members, self._limits, decorator)
         # Taken by scheduled cycles, refresh, follow and unfollow, so they can't
         # double-ping or record entries for a member being unfollowed.
@@ -293,7 +296,7 @@ class LetterboxdJob:
         rejection = self._refresh_rejection(discord_user_id)
         if rejection:
             return rejection
-        self._limits.record_refresh_request()
+        self._limits.record_lookup()
         fetched_at = self._clock()
         try:
             entries = await self._fetch(member.username)
@@ -342,15 +345,15 @@ class LetterboxdJob:
             return PublishSummary(posted=exc.posted)
 
     def _refresh_rejection(self, discord_user_id: int) -> RefreshOutcome | None:
-        wait = self._limits.backoff_remaining_seconds()
-        if wait:
-            return RefreshOutcome(RefreshStatus.BACKING_OFF, discord_user_id, retry_in_seconds=wait)
-        wait = self._limits.refresh_wait_seconds()
-        if wait:
-            return RefreshOutcome(
-                RefreshStatus.TOO_MANY_REFRESHES, discord_user_id, retry_in_seconds=wait
-            )
-        return None
+        refusal = self._limits.lookup_refusal()
+        if refusal is None:
+            return None
+        status = (
+            RefreshStatus.BACKING_OFF
+            if refusal.reason is RefusalReason.BACKING_OFF
+            else RefreshStatus.TOO_MANY_LOOKUPS
+        )
+        return RefreshOutcome(status, discord_user_id, retry_in_seconds=refusal.retry_in_seconds)
 
     async def _follow_rejection(self, username: str, discord_user_id: int) -> FollowOutcome | None:
         if not is_valid_username(username):

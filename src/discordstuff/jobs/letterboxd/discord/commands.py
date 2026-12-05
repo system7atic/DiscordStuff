@@ -14,8 +14,10 @@ from discordstuff.jobs.letterboxd.discord.publisher import (
     StarIconProvider,
 )
 from discordstuff.jobs.letterboxd.discord.replies import (
+    BLANK_FILM_TITLE_REPLY,
     BOT_USER_REPLY,
     NOT_ADMIN_REPLY,
+    film_reply,
     follow_announcement,
     follow_reply,
     followed_members_reply,
@@ -27,6 +29,7 @@ from discordstuff.jobs.letterboxd.discord.replies import (
     unfollowed_reply,
 )
 from discordstuff.jobs.letterboxd.discord.samples import sample_activities
+from discordstuff.jobs.letterboxd.film_search import FilmOutcome, FilmQuery
 from discordstuff.jobs.letterboxd.job import LetterboxdJob
 from discordstuff.jobs.letterboxd.outcomes import FollowStatus
 from discordstuff.notifications.base import Notification, Notifier
@@ -37,6 +40,13 @@ logger = logging.getLogger(__name__)
 # spaces. Discord enforces it, so a huge paste can't overflow a reply.
 MAX_USERNAME_INPUT_LENGTH = 40
 UsernameInput = app_commands.Range[str, 1, MAX_USERNAME_INPUT_LENGTH]
+# Enough for any real film title, short enough that a reply can't overflow.
+MAX_FILM_TITLE_LENGTH = 100
+FilmTitleInput = app_commands.Range[str, 1, MAX_FILM_TITLE_LENGTH]
+# Letterboxd's earliest films are from the late 1870s (The Horse in Motion,
+# 1878); the latest is far enough ahead for any announced film.
+FIRST_FILM_YEAR, LAST_FILM_YEAR = 1870, 2100
+FilmYearInput = app_commands.Range[int, FIRST_FILM_YEAR, LAST_FILM_YEAR]
 # Replies name Discord users as <@id> mentions, which mustn't ping them.
 NO_PINGS = discord.AllowedMentions.none()
 
@@ -44,6 +54,10 @@ NO_PINGS = discord.AllowedMentions.none()
 class LetterboxdSubscriberStore(Protocol):
     async def add(self, user_id: int) -> None: ...
     async def remove(self, user_id: int) -> None: ...
+
+
+class FilmFinder(Protocol):
+    async def find(self, query: FilmQuery) -> FilmOutcome: ...
 
 
 def register_letterboxd_commands(
@@ -227,6 +241,31 @@ def _register_member_commands(
             )
             return
         await interaction.response.send_message(profile_reply(member.username))
+
+
+def register_film_command(
+    tree: app_commands.CommandTree, guild: discord.Object, films: FilmFinder
+) -> None:
+    """Registered only when OMDB_API_KEY is set, since finding a film by title
+    needs OMDb."""
+
+    @tree.command(name="film", description="Link a film's Letterboxd page", guild=guild)
+    @app_commands.describe(
+        title="The film's title, or part of it",
+        year="Its release year, to pick between films with the same title",
+    )
+    async def film(
+        interaction: discord.Interaction, title: FilmTitleInput, year: FilmYearInput | None = None
+    ) -> None:
+        query = FilmQuery(title, year)
+        if query.is_blank:
+            await interaction.response.send_message(BLANK_FILM_TITLE_REPLY, ephemeral=True)
+            return
+        # OMDb then Letterboxd can overrun Discord's 3-second reply window.
+        await interaction.response.defer(thinking=True)
+        outcome = await films.find(query)
+        logger.info("/film %r: %s", query.describe(), outcome.describe())
+        await interaction.followup.send(film_reply(outcome, query), allowed_mentions=NO_PINGS)
 
 
 def register_letterboxd_test_command(
