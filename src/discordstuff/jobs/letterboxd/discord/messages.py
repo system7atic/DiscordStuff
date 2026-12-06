@@ -19,9 +19,9 @@ MAX_EMBEDS_PER_MESSAGE = 10
 # the whole message, so they're shortened instead.
 MAX_TITLE_LENGTH = 256
 MAX_AUTHOR_LENGTH = 256
-# Beside the stars when the member liked the film in the entry. Orange, like
-# Letterboxd's own like heart.
-LIKE_HEART = "🧡"
+# Beside the stars when the member liked the film in the entry: Discord's
+# :heart: emoji.
+LIKE_HEART = "❤️"
 
 
 def _stars(rating: float, icons: StarIcons) -> str:

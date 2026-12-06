@@ -117,7 +117,7 @@ def test_a_liked_entry_has_a_heart_beside_its_stars():
 
     [embed] = _embeds(build_activity_messages([activity], []))
 
-    assert embed.description == "Dec 5 2026\n\n⭐⭐⭐½ 🧡"
+    assert embed.description == "Dec 5 2026\n\n⭐⭐⭐½ ❤️"
 
 
 def test_a_liked_unrated_entry_has_just_the_heart():
@@ -125,7 +125,7 @@ def test_a_liked_unrated_entry_has_just_the_heart():
 
     [embed] = _embeds(build_activity_messages([activity], []))
 
-    assert embed.description == "🧡"
+    assert embed.description == "❤️"
 
 
 def test_an_unrated_entry_without_a_poster_or_year_has_no_stars_or_thumbnail():
