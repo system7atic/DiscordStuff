@@ -110,6 +110,24 @@ def test_kind_wording_puts_reviewed_ahead_of_rewatched():
     assert reviewed.description == "⭐⭐⭐⭐"
 
 
+def test_a_liked_entry_has_a_heart_beside_its_stars():
+    activity = _activity(
+        "alex", 1, member_name="Alex", rating=3.5, liked=True, watched_date=date(2026, 12, 5)
+    )
+
+    [embed] = _embeds(build_activity_messages([activity], []))
+
+    assert embed.description == "Dec 5 2026\n\n⭐⭐⭐½ 🧡"
+
+
+def test_a_liked_unrated_entry_has_just_the_heart():
+    activity = _activity("alex", 1, member_name="Alex", rating=None, liked=True)
+
+    [embed] = _embeds(build_activity_messages([activity], []))
+
+    assert embed.description == "🧡"
+
+
 def test_an_unrated_entry_without_a_poster_or_year_has_no_stars_or_thumbnail():
     activity = _activity("alex", 1, member_name="Alex", rating=None, film_year=None)
 

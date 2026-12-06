@@ -19,11 +19,21 @@ MAX_EMBEDS_PER_MESSAGE = 10
 # the whole message, so they're shortened instead.
 MAX_TITLE_LENGTH = 256
 MAX_AUTHOR_LENGTH = 256
+# Beside the stars when the member liked the film in the entry. Orange, like
+# Letterboxd's own like heart.
+LIKE_HEART = "🧡"
 
 
 def _stars(rating: float, icons: StarIcons) -> str:
     whole = int(rating)
     return icons.full * whole + (icons.half if rating - whole >= 0.5 else "")
+
+
+def _rating_line(rating: float | None, liked: bool, icons: StarIcons) -> str | None:
+    """The stars, then the heart if it was liked: just the heart when unrated."""
+    parts = [_stars(rating, icons) if rating else None, LIKE_HEART if liked else None]
+    line = " ".join(part for part in parts if part is not None)
+    return line or None
 
 
 def _shorten(text: str, limit: int) -> str:
@@ -49,12 +59,13 @@ def _author(activity: Activity) -> str:
 
 
 def _description(activity: Activity, icons: StarIcons) -> str | None:
-    """The watched date, a blank line, and the stars, then any second
-    opinion's remark. Either is left out when the entry doesn't have it."""
+    """The watched date, a blank line, and the stars and like heart, then any
+    second opinion's remark. Either line is left out when the entry doesn't
+    have it."""
     entry = activity.entry
     lines = [
         _format_date(entry.watched_date) if entry.watched_date else None,
-        _stars(entry.rating, icons) if entry.rating else None,
+        _rating_line(entry.rating, entry.liked, icons),
     ]
     details = "\n\n".join(line for line in lines if line is not None)
     if activity.second_opinion:
@@ -101,8 +112,8 @@ def build_activity_embed(
     activity: Activity, icons: StarIcons = FALLBACK_STAR_ICONS
 ) -> discord.Embed:
     """One line each, top to bottom: who did what ("Alex watched"), the film
-    linked as the title, the watched date, and the stars. The poster is the
-    thumbnail."""
+    linked as the title, the watched date, and the stars (with a heart if
+    liked). The poster is the thumbnail."""
     entry = activity.entry
     embed = discord.Embed(
         title=_title(activity),

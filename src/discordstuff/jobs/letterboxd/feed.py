@@ -79,6 +79,7 @@ def _parse_entry(item: ET.Element, guid: re.Match[str]) -> FeedEntry:
         film_year=int(year) if year else None,
         rating=float(rating) if rating else None,
         rewatch=_optional_text(item, "letterboxd:rewatch") == "Yes",
+        liked=_optional_text(item, "letterboxd:memberLike") == "Yes",
         # Absent on a review posted without a watched date (verified 2026-11-29).
         watched_date=date.fromisoformat(watched_date) if watched_date else None,
         poster_url=_poster_url(item),

@@ -21,6 +21,7 @@ def entry(
     reviewed: bool = False,
     published_at: datetime | None = None,
     rewatch: bool = False,
+    liked: bool = False,
     member_name: str = "Alex Example",
     film_title: str = "Past Lives",
 ) -> FeedEntry:
@@ -32,6 +33,7 @@ def entry(
         film_year=2023,
         rating=4.0,
         rewatch=rewatch,
+        liked=liked,
         watched_date=None,
         poster_url=None,
         link=f"https://letterboxd.com/alex/film/{entry_id}/",

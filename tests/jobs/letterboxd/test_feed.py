@@ -18,6 +18,7 @@ def test_parses_a_watched_diary_entry():
         film_year=2023,
         rating=4.5,
         rewatch=False,
+        liked=False,
         watched_date=date(2026, 11, 29),
         poster_url=POSTER_URL,
         link="https://letterboxd.com/alexexample/film/past-lives/",
@@ -72,6 +73,20 @@ def test_reads_a_rewatch():
     [entry] = parse_feed(feed(diary_item(rewatch="Yes")))
 
     assert entry.rewatch is True
+
+
+def test_reads_a_like():
+    [entry] = parse_feed(feed(diary_item(like="Yes")))
+
+    assert entry.liked is True
+
+
+def test_an_entry_without_a_like_field_is_not_liked():
+    item = diary_item().replace("<letterboxd:memberLike>No</letterboxd:memberLike>", "")
+
+    [entry] = parse_feed(feed(item))
+
+    assert entry.liked is False
 
 
 def test_one_unreadable_diary_entry_is_skipped_and_the_rest_still_read():

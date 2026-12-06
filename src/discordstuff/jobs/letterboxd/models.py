@@ -23,6 +23,7 @@ class FeedEntry:
     film_year: int | None
     rating: float | None
     rewatch: bool
+    liked: bool
     watched_date: date | None
     poster_url: str | None
     link: str

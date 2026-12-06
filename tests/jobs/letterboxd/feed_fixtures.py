@@ -25,6 +25,7 @@ def diary_item(
     film_year: str | None = "2023",
     rating: str | None = "4.5",
     rewatch: str = "No",
+    like: str = "No",
     watched_date: str | None = "2026-11-29",
     poster: bool = True,
     body: str = "Watched on Sunday November 29, 2026.",
@@ -48,6 +49,7 @@ def diary_item(
       <pubDate>{pub_date}</pubDate>
       <letterboxd:filmTitle>{film_title}</letterboxd:filmTitle>
       <letterboxd:rewatch>{rewatch}</letterboxd:rewatch>
+      <letterboxd:memberLike>{like}</letterboxd:memberLike>
       {optional}
       <description><![CDATA[ {image}<p>{body}</p> ]]></description>
       <dc:creator>{creator}</dc:creator>
