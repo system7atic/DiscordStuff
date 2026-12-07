@@ -26,17 +26,24 @@ src/discordstuff/
 │   │   ├── client.py          # Cineplex API wrapper
 │   │   ├── bookable_movies.py # movie/batch domain types, grouping logic + per-theatre listing
 │   │   └── job.py
-│   └── letterboxd/       # second Job: followed members' Letterboxd diary activity
-│       ├── client.py, feed.py # RSS fetching and parsing
-│       ├── dedupe.py          # what counts as Activity
-│       ├── job.py             # polling, follow, refresh (+ health.py, rate_limits.py)
-│       ├── setup.py           # builds the job and registers its commands
-│       └── discord/           # its own cards, publisher and slash commands
+│   ├── letterboxd/       # second Job: followed members' Letterboxd diary activity
+│   │   ├── client.py, feed.py # RSS fetching and parsing
+│   │   ├── dedupe.py          # what counts as Activity
+│   │   ├── job.py             # polling, follow, refresh (+ health.py, rate_limits.py)
+│   │   ├── setup.py           # builds the job and registers its commands
+│   │   └── discord/           # its own cards, publisher and slash commands
+│   └── japan_flights/    # third Job: Vancouver to Japan flight deals on RFD and YVR Deals
+│       ├── client.py, feeds.py # Atom feed fetching and parsing
+│       ├── matching.py         # what counts as a Japan flight deal
+│       ├── job.py              # polling, seeding, posting (+ health.py)
+│       ├── setup.py            # builds the job and registers its commands
+│       └── discord/            # its own cards, publisher and slash commands
 ├── repository/
 │   ├── cineplex/
 │   │   ├── bookable_movie_subscribers.py # bookable_movie_subscribers persistence
 │   │   └── notified_movies.py            # notified_movies persistence
-│   └── letterboxd/       # followed members, seen entries, Letterboxd subscribers
+│   ├── letterboxd/       # followed members, seen entries, Letterboxd subscribers
+│   └── japan_flights/    # seeded sites, seen deal posts, Japan flight subscribers
 └── db/
     ├── connection.py      # asyncpg pool + migration runner
     └── migrations/
@@ -48,7 +55,7 @@ Adding a new Job means adding a new package under `jobs/` and registering it in 
 
 Two deployments of this project are expected: your own machine, pointed at a test Discord server, for development; and a separate server, pointed at the real Discord server, for prod. Each is a fully independent stack — its own `.env`, its own `db_data` volume, its own bot token/channel.
 
-`ENABLED_JOBS` in `.env` is a comma-separated list, e.g. `cineplex,letterboxd`. Remove a job from it to turn that job off without touching code.
+`ENABLED_JOBS` in `.env` is a comma-separated list, e.g. `cineplex,letterboxd,japan-flights`. Remove a job from it to turn that job off without touching code.
 
 `APP_ENV` in `.env` should be `dev` or `prod` (defaults to `prod` if unset). Dev-only slash commands like `/test-bookable-movies` are only registered when it's `dev`, so they never show up on the real bot.
 
@@ -102,6 +109,20 @@ Each card is headed with the linked member's server nickname ("Alex watched"), f
 Easter egg: some members rate everything five stars, which says nothing about the film. Their cards get a second opinion: a snarky remark (shuffled so none repeats until all have been used) and what everyone else rated it, one site per line: Letterboxd's average, a link to the film's IMDb page, and IMDb, Rotten Tomatoes and Metacritic scores via OMDb when `OMDB_API_KEY` is set. Lookups are skipped while Letterboxd has asked the bot to slow down, and are dropped after 30 seconds. The members are listed in `SECOND_OPINION_MEMBERS` and the remarks live in `jobs/letterboxd/second_opinion/remarks.py`. A lookup that fails only costs the card its second opinion, never the post.
 
 Feed failures are DMed to `ALERT_LIST`: once when a member's feed returns 404, and once after 3 failed polls in a row, with a follow-up when it recovers. Every member is polled every cycle, so one broken feed never stops the rest. If every fetch in a cycle fails, that's one "Letterboxd is failing for every member" DM rather than one per member. A post Discord refuses outright is skipped and DMed rather than retried forever.
+
+## Japan flights job
+
+Posts new Vancouver to Japan flight deals from two sites, every `JAPAN_FLIGHTS_INTERVAL_SECONDS` (default 1800). Entirely separate from the other jobs.
+
+- **RedFlagDeals:** reads the Atom feed of new Hot Deals threads (`/feed/forum/9`). A thread counts when its title names somewhere in Japan (Japan, Tokyo, Osaka, Narita, KIX, …) and its title or opening post mentions Vancouver or YVR. The feed only holds the latest 15 threads, about 8 hours' worth, so keep the interval well under that.
+- **YVR Deals:** reads its Atom feed (`/atom/1`), where every post is tagged with its origin and destinations. A post counts when it's tagged `japan` and `vancouver` or `yvr`.
+
+Both are read with an honest User-Agent, which both sites' robots.txt allow. Redirects aren't followed: RFD sends bots it won't serve to a paid-access host, which is treated as a failure.
+
+- `/subscribe-japan-flights` and `/unsubscribe-japan-flights` opt in or out of being @mentioned on every deal. Deals are posted whether or not anyone's subscribed.
+- `/test-japan-flights` (dev only) previews the card layout with sample deals.
+
+Turning the job on doesn't post what's already there: the first time it reads each site, it records that site's current deals silently. A site whose feed fails 3 polls in a row is DMed to `ALERT_LIST` once, with a follow-up when it recovers; one site failing never stops the other. A deal Discord refuses outright is skipped and DMed rather than retried forever.
 
 ## Development
 

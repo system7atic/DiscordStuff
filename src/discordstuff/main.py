@@ -10,6 +10,7 @@ from discordstuff.config import Config
 from discordstuff.db.connection import create_pool, run_migrations
 from discordstuff.jobs.cineplex.client import CineplexClient
 from discordstuff.jobs.cineplex.job import CineplexJob
+from discordstuff.jobs.japan_flights.setup import build_japan_flights_job
 from discordstuff.jobs.letterboxd.setup import build_letterboxd_job
 from discordstuff.notifications.discord.notifier import DiscordNotifier
 from discordstuff.repository.cineplex.bookable_movie_subscribers import (
@@ -60,6 +61,8 @@ async def main() -> None:
     jobs = build_jobs(config, pool, cineplex_client)
     if "letterboxd" in config.enabled_jobs:
         jobs.append(build_letterboxd_job(config, pool, notifier.discord_client, notifier))
+    if "japan-flights" in config.enabled_jobs:
+        jobs.append(build_japan_flights_job(config, pool, notifier.discord_client))
     scheduler = JobScheduler(scheduled_jobs=jobs, notifier=notifier)
     logger.info(
         "Starting with jobs %s (%s)",
