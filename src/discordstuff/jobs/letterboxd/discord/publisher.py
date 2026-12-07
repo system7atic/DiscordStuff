@@ -157,16 +157,4 @@ class DiscordActivityPublisher:
         await channel.send(content=content, allowed_mentions=discord.AllowedMentions.none())
 
     async def _channel(self) -> discord.abc.Messageable:
-        # Deliberately repeats the Cineplex notifier's lookup instead of
-        # sharing it, so this job never depends on Cineplex code.
-        await self._discord.wait_until_ready()
-        client = self._discord.client
-        channel = client.get_channel(self._channel_id) or await client.fetch_channel(
-            self._channel_id
-        )
-        if not isinstance(channel, discord.abc.Messageable):
-            raise TypeError(
-                f"Discord channel {self._channel_id} is a {type(channel).__name__}, which can't "
-                "receive messages - configure a text channel ID instead."
-            )
-        return channel
+        return await self._discord.messageable_channel(self._channel_id)

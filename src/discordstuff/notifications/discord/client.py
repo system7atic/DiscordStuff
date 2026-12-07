@@ -63,3 +63,15 @@ class DiscordClient:
 
     async def wait_until_ready(self) -> None:
         await self.ready.wait()
+
+    async def messageable_channel(self, channel_id: int) -> discord.abc.Messageable:
+        """The channel to post to, once connected. Generic, so every Job can use
+        it without depending on another Job's code."""
+        await self.wait_until_ready()
+        channel = self.client.get_channel(channel_id) or await self.client.fetch_channel(channel_id)
+        if not isinstance(channel, discord.abc.Messageable):
+            raise TypeError(
+                f"Discord channel {channel_id} is a {type(channel).__name__}, which can't "
+                "receive messages - configure a text channel ID instead."
+            )
+        return channel

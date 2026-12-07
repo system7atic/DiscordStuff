@@ -3,20 +3,17 @@ import logging
 import os
 import sys
 
-import asyncpg
 from dotenv import load_dotenv
 
 from discordstuff.config import Config
 from discordstuff.db.connection import create_pool, run_migrations
+from discordstuff.job_registry import JobDependencies, build_enabled_jobs, check_enabled_jobs
 from discordstuff.jobs.cineplex.client import CineplexClient
-from discordstuff.jobs.cineplex.job import CineplexJob
-from discordstuff.jobs.letterboxd.setup import build_letterboxd_job
 from discordstuff.notifications.discord.notifier import DiscordNotifier
 from discordstuff.repository.cineplex.bookable_movie_subscribers import (
     BookableMovieSubscriberRepository,
 )
-from discordstuff.repository.cineplex.notified_movies import NotifiedMovieRepository
-from discordstuff.scheduler import JobScheduler, ScheduledJob
+from discordstuff.scheduler import JobScheduler
 
 logger = logging.getLogger(__name__)
 
@@ -36,20 +33,9 @@ def configure_logging() -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
-def build_jobs(
-    config: Config, pool: asyncpg.Pool, cineplex_client: CineplexClient
-) -> list[ScheduledJob]:
-    jobs: list[ScheduledJob] = []
-    if "cineplex" in config.enabled_jobs:
-        repository = NotifiedMovieRepository(pool)
-        jobs.append(
-            ScheduledJob(CineplexJob(cineplex_client, repository), config.job_interval_seconds)
-        )
-    return jobs
-
-
 async def main() -> None:
     config = Config.from_env()
+    check_enabled_jobs(config.enabled_jobs)
     pool = await create_pool(config.database_url)
     await run_migrations(pool)
 
@@ -57,9 +43,7 @@ async def main() -> None:
     # Shared so the job and /get-bookable-movies reuse one discovered API key.
     cineplex_client = CineplexClient()
     notifier = DiscordNotifier(config, subscribers, cineplex_client)
-    jobs = build_jobs(config, pool, cineplex_client)
-    if "letterboxd" in config.enabled_jobs:
-        jobs.append(build_letterboxd_job(config, pool, notifier.discord_client, notifier))
+    jobs = build_enabled_jobs(JobDependencies(config, pool, cineplex_client, notifier))
     scheduler = JobScheduler(scheduled_jobs=jobs, notifier=notifier)
     logger.info(
         "Starting with jobs %s (%s)",

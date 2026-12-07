@@ -2,6 +2,8 @@ import os
 from dataclasses import dataclass
 
 DEFAULT_LETTERBOXD_INTERVAL_SECONDS = 1800
+# RFD's feed holds about 8 hours of new posts, so this leaves a wide margin.
+DEFAULT_JAPAN_FLIGHTS_INTERVAL_SECONDS = 1800
 
 
 @dataclass(frozen=True)
@@ -17,6 +19,7 @@ class Config:
     # Discord users allowed to follow and unfollow Letterboxd members.
     admin_list: frozenset[int] = frozenset()
     letterboxd_interval_seconds: int = DEFAULT_LETTERBOXD_INTERVAL_SECONDS
+    japan_flights_interval_seconds: int = DEFAULT_JAPAN_FLIGHTS_INTERVAL_SECONDS
     # Optional: adds IMDb, Rotten Tomatoes and Metacritic to Letterboxd second
     # opinions. Without it they show Letterboxd's average only.
     omdb_api_key: str | None = None
@@ -43,6 +46,12 @@ class Config:
                     "LETTERBOXD_INTERVAL_SECONDS", str(DEFAULT_LETTERBOXD_INTERVAL_SECONDS)
                 ),
             ),
+            japan_flights_interval_seconds=_parse_int(
+                "JAPAN_FLIGHTS_INTERVAL_SECONDS",
+                os.environ.get(
+                    "JAPAN_FLIGHTS_INTERVAL_SECONDS", str(DEFAULT_JAPAN_FLIGHTS_INTERVAL_SECONDS)
+                ),
+            ),
             omdb_api_key=os.environ.get("OMDB_API_KEY", "").strip() or None,
         )
 
@@ -64,6 +73,7 @@ def _parse_int(name: str, raw: str) -> int:
 
 
 def _parse_enabled_jobs(raw: str) -> frozenset[str]:
+    """Names only: job_registry checks them against the Jobs it knows."""
     return frozenset(name.strip() for name in raw.split(",") if name.strip())
 
 

@@ -2,10 +2,10 @@
 when `letterboxd` is an Enabled job, so with it off nothing here runs."""
 
 import logging
-from datetime import UTC, datetime
 
 import asyncpg
 
+from discordstuff.clock import utc_now
 from discordstuff.config import Config
 from discordstuff.jobs.letterboxd.client import LetterboxdClient
 from discordstuff.jobs.letterboxd.discord.commands import (
@@ -29,10 +29,6 @@ from discordstuff.repository.letterboxd.subscribers import LetterboxdSubscriberR
 from discordstuff.scheduler import ScheduledJob
 
 logger = logging.getLogger(__name__)
-
-
-def utc_now() -> datetime:
-    return datetime.now(UTC)
 
 
 def build_letterboxd_job(
