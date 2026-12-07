@@ -31,7 +31,7 @@ def build_japan_flights_job(
     tree when it syncs."""
     japan_flight_subscribers = JapanFlightSubscriberRepository(pool)
     job = JapanFlightsJob(
-        fetcher=DealSiteClient(),
+        fetcher=DealSiteClient(clock=utc_now),
         seen=SeenPostRepository(pool),
         publisher=DiscordDealPublisher(
             discord_client, config.discord_channel_id, japan_flight_subscribers

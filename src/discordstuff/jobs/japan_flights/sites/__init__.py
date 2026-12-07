@@ -23,6 +23,8 @@ class Site:
     # The site's own test for a flight from Vancouver to Japan. Every site's
     # deals must also be round trips, which is_japan_flight_deal checks.
     goes_vancouver_to_japan: Callable[[DealPost], bool]
+    # What the site is known to do with bots it turns away, for the block DM.
+    block_note: str = ""
 
 
 SITES: dict[DealSite, Site] = {
@@ -35,6 +37,7 @@ SITES: dict[DealSite, Site] = {
         browse_url="https://forums.redflagdeals.com/hot-deals-f9/?c=5159",
         identify=rfd.identify,
         goes_vancouver_to_japan=rfd.goes_vancouver_to_japan,
+        block_note="RedFlagDeals sends bots it turns away to tollbit, its paid bot-access service.",
     ),
     DealSite.YVR_DEALS: Site(
         display_name="YVR Deals",

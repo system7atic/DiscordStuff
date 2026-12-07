@@ -26,6 +26,13 @@ RFD_DEALS = {
     "bc-and-vancouver": ("[WestJet] Vancouver, BC to Tokyo $800 return", ""),
     "flight-and-hotel": ("[Air Canada Vacations] Vancouver to Tokyo flight + hotel $1500", ""),
     "fly-from-vancouver": ("[ZIPAIR] Fly Vancouver to Tokyo from $699", ""),
+    # Sale titles that list where they leave from after the destination.
+    "origins-after-japan": ("[Air Canada] Tokyo flights from Calgary/Vancouver $700 return", ""),
+    "origin-list-last": ("[Air Canada] Japan sale from Toronto, Montreal, Calgary & Vancouver", ""),
+    "vancouver-departures": ("[Zipair] Tokyo - $679 roundtrip - Vancouver departures", ""),
+    "departing-vancouver": ("[ANA] Tokyo return flights departing Vancouver $700", ""),
+    "codes-in-brackets": ("Tokyo $679 return (YVR, YYC)", ""),
+    "japan-airlines-to-tokyo": ("Japan Airlines Vancouver to Tokyo $800 return", ""),
 }
 RFD_NON_DEALS = {
     "other-origin": ("[Air Canada] Calgary to Tokyo, Osaka - $684 to $718 roundtrip", ""),
@@ -58,6 +65,17 @@ RFD_NON_DEALS = {
     "one-way-only": ("[ZIPAIR] Vancouver to Tokyo $380 one way", ""),
     "one-way-in-text": ("[ZIPAIR] Vancouver to Tokyo $380", "Fares are one-way."),
     "wrong-direction": ("[ZIPAIR] Tokyo to Vancouver $450 return", ""),
+    "wrong-direction-codes": ("[ZIPAIR] NRT-YVR $450 return", ""),
+    "wrong-direction-bracketed-code": ("[ZIPAIR] Tokyo (NRT) to Vancouver $450 return", ""),
+    "asia-sale-not-japan": (
+        "[Air Canada] Flights from Vancouver to Asia $800 return",
+        "Seoul, Taipei. Not Japan.",
+    ),
+    "departure-excluded-in-text": (
+        "[ZIPAIR] Tokyo flights $699 return",
+        "Vancouver to Tokyo is excluded.",
+    ),
+    "fly-without-a-price": ("Vancouver Canucks tickets, fly to Japan?", ""),
     "japan-airlines-elsewhere": ("Japan Airlines Vancouver to Seoul fare sale", ""),
 }
 

@@ -2,7 +2,7 @@ import logging
 
 from discordstuff.jobs.japan_flights.client import DealSiteError, SiteBlockedError
 from discordstuff.jobs.japan_flights.models import DealSite
-from discordstuff.jobs.japan_flights.sites import SITES
+from discordstuff.jobs.japan_flights.sites import SITES, Site
 from discordstuff.notifications.base import Notification, Notifier
 
 logger = logging.getLogger(__name__)
@@ -33,35 +33,35 @@ class SiteHealth:
     ) -> None:
         failures = self._failures.get(site, 0) + 1
         self._failures = {**self._failures, site: failures}
+        info = SITES[site]
         logger.warning(
-            "Couldn't read the %s feed (%d in a row): %s", SITES[site].display_name, failures, error
+            "Couldn't read the %s feed (%d in a row): %s", info.display_name, failures, error
         )
         if isinstance(error, SiteBlockedError):
             if site not in self._reported_blocked:
                 self._reported_blocked = self._reported_blocked | {site}
-                await notifier.send_error(_blocked_report(site, error))
+                await notifier.send_error(_blocked_report(info, error))
             return
         if failures >= FAILURES_BEFORE_DM and not self._was_reported(site):
             self._reported_failing = self._reported_failing | {site}
-            await notifier.send_error(_failing_report(site, failures, error))
+            await notifier.send_error(_failing_report(info, failures, error))
 
     async def record_success(self, site: DealSite, notifier: Notifier) -> None:
         failures = self._failures.get(site, 0)
         if not failures:
             return
         self._failures = {**self._failures, site: 0}
-        logger.info(
-            "The %s feed is readable again after %d failures", SITES[site].display_name, failures
-        )
+        info = SITES[site]
+        logger.info("The %s feed is readable again after %d failures", info.display_name, failures)
         if not self._was_reported(site):
             return
         self._reported_failing = self._reported_failing - {site}
         self._reported_blocked = self._reported_blocked - {site}
         await notifier.send_error(
             Notification(
-                title=f"Japan flight deals: {SITES[site].display_name} works again",
+                title=f"Japan flight deals: {info.display_name} works again",
                 body=f"Its feed is readable again after {failures} failed polls.",
-                url=SITES[site].feed_url,
+                url=info.feed_url,
             )
         )
 
@@ -69,24 +69,24 @@ class SiteHealth:
         return site in self._reported_failing or site in self._reported_blocked
 
 
-def _failing_report(site: DealSite, failures: int, error: DealSiteError) -> Notification:
+def _failing_report(site: Site, failures: int, error: DealSiteError) -> Notification:
     return Notification(
-        title=f"Japan flight deals: the {SITES[site].display_name} feed keeps failing",
+        title=f"Japan flight deals: the {site.display_name} feed keeps failing",
         body=f"{failures} polls in a row failed. Latest: {error}\n\n{MISSED_DEALS_NOTE}",
-        url=SITES[site].feed_url,
+        url=site.feed_url,
     )
 
 
-def _blocked_report(site: DealSite, error: SiteBlockedError) -> Notification:
-    name = SITES[site].display_name
+def _blocked_report(site: Site, error: SiteBlockedError) -> Notification:
+    name = site.display_name
+    known_behaviour = f" {site.block_note}" if site.block_note else ""
     return Notification(
         title=f"Japan flight deals: {name} is blocking the bot",
         body=(
             f"{name} answered the bot's request for its feed with {error}. That usually "
-            "means the site has started turning bots away: RedFlagDeals, for one, sends "
-            "them to tollbit, its paid bot-access service. The job doesn't follow or get "
-            f"around that, so no {name} deals are posted until the site serves the feed "
-            f"again. It keeps checking each poll.\n\n{MISSED_DEALS_NOTE}"
+            f"means the site has started turning bots away.{known_behaviour} The job doesn't "
+            f"follow or get around that, so no {name} deals are posted until the site serves "
+            f"the feed again. It keeps checking each poll.\n\n{MISSED_DEALS_NOTE}"
         ),
-        url=SITES[site].feed_url,
+        url=site.feed_url,
     )

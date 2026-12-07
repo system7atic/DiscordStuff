@@ -43,15 +43,11 @@ class RateLimitedError(DealSiteError):
         self.retry_after_seconds = retry_after_seconds
 
 
-def _utc_now() -> datetime:
-    return datetime.now(UTC)
-
-
 class DealSiteClient:
     def __init__(
         self,
+        clock: Callable[[], datetime],
         transport: httpx.AsyncBaseTransport | None = None,
-        clock: Callable[[], datetime] = _utc_now,
     ) -> None:
         self._transport = transport
         # Only for a Retry-After given as a date.

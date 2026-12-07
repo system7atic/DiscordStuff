@@ -5,7 +5,7 @@ from discordstuff.jobs.japan_flights.client import (
     RateLimitedError,
     SiteBlockedError,
 )
-from discordstuff.jobs.japan_flights.job import JapanFlightsJob
+from discordstuff.jobs.japan_flights.job import JapanFlightsJob, SiteCheckError
 from discordstuff.jobs.japan_flights.models import DealSite
 from discordstuff.jobs.japan_flights.posting import PublishInterruptedError
 from tests.jobs.japan_flights.fixtures import (
@@ -288,3 +288,41 @@ async def test_posting_that_fails_partway_says_how_many_deals_went_out() -> None
 
     assert (DealSite.YVR_DEALS, "tokyo-679") in seen.seen
     assert (DealSite.RFD, "100") not in seen.seen
+
+
+async def test_a_gap_is_dmed_once_even_while_posting_keeps_failing() -> None:
+    seen, notifier, clock = FakeSeen(BOTH_SEEDED), FakeNotifier(), FakeClock(T0)
+    clock.advance(minutes=600)
+    # RFD's feed no longer reaches back to T0, and its new deal can't post.
+    job = _job(_feeds(rfd=[RFD_DEAL]), seen, FakePublisher(fail_on=["100"]), clock)
+
+    for _ in range(3):
+        with pytest.raises(PublishInterruptedError):
+            await job.run(notifier)
+
+    [dm] = notifier.errors
+    assert dm.title == "Japan flight deals: RedFlagDeals deals may have been missed"
+
+
+async def test_a_database_error_checking_one_site_doesnt_stop_the_other() -> None:
+    publisher = FakePublisher()
+    seen = FakeSeen(BOTH_SEEDED, broken=[DealSite.RFD])
+    fetcher = _feeds(rfd=[RFD_DEAL, RFD_OLD], yvr=[YVR_DEAL, YVR_OLD])
+
+    with pytest.raises(SiteCheckError, match="checking RedFlagDeals failed"):
+        await _job(fetcher, seen, publisher).run(FakeNotifier())
+
+    assert publisher.posted == [YVR_DEAL]
+
+
+async def test_a_block_dm_only_names_tollbit_for_the_site_known_to_use_it() -> None:
+    notifier = FakeNotifier()
+    blocked = SiteBlockedError("HTTP 403")
+    fetcher = _feeds(rfd=blocked, yvr=blocked)
+
+    await _job(fetcher, FakeSeen(BOTH_SEEDED), FakePublisher()).run(notifier)
+
+    rfd_dm, yvr_dm = notifier.errors
+    assert "tollbit" in rfd_dm.body
+    assert "tollbit" not in yvr_dm.body
+    assert yvr_dm.title == "Japan flight deals: YVR Deals is blocking the bot"

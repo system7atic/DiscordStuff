@@ -8,11 +8,18 @@ from discord import app_commands
 
 from discordstuff.jobs.japan_flights.discord.messages import DealMessage, mentions
 from discordstuff.jobs.japan_flights.discord.samples import sample_deals
+from discordstuff.jobs.japan_flights.sites import SITES
 
 
 class JapanFlightSubscriberStore(Protocol):
     async def add(self, user_id: int) -> None: ...
     async def remove(self, user_id: int) -> None: ...
+
+
+def _site_names() -> str:
+    """Every Deal site's name: "RedFlagDeals or YVR Deals"."""
+    *others, last = [site.display_name for site in SITES.values()]
+    return f"{', '.join(others)} or {last}" if others else last
 
 
 def register_japan_flights_commands(
@@ -29,7 +36,7 @@ def register_japan_flights_commands(
         await japan_flight_subscribers.add(interaction.user.id)
         await interaction.response.send_message(
             "You'll be @mentioned when a Vancouver to Japan flight deal turns up on "
-            "RedFlagDeals or YVR Deals.",
+            f"{_site_names()}.",
             ephemeral=True,
         )
 

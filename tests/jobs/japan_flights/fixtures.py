@@ -106,13 +106,22 @@ class FakeFetcher:
 
 
 class FakeSeen:
-    """Sites in `seeded` start out seeded and last read at `read_at`."""
+    """Sites in `seeded` start out seeded and last read at `read_at`. Reading
+    anything about a site in `broken` fails, as a database outage would."""
 
-    def __init__(self, seeded: Sequence[DealSite] = (), read_at: datetime = T0) -> None:
+    def __init__(
+        self,
+        seeded: Sequence[DealSite] = (),
+        read_at: datetime = T0,
+        broken: Sequence[DealSite] = (),
+    ) -> None:
         self.reads_by_site = {site: SiteReads(read_at, read_at) for site in seeded}
         self.seen: set[tuple[DealSite, str]] = set()
+        self.broken = set(broken)
 
     async def reads(self, site: DealSite) -> SiteReads | None:
+        if site in self.broken:
+            raise ConnectionError("database unavailable")
         return self.reads_by_site.get(site)
 
     async def seed(self, site: DealSite, deals: Sequence[DealPost], read_at: datetime) -> None:

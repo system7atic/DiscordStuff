@@ -36,7 +36,6 @@ class PublishInterruptedError(Exception):
             f"posted {posted} of {total} new Japan flight deals before failing: "
             f"{describe_exception(cause)}. The rest retry next poll."
         )
-        self.posted = posted
 
 
 @dataclass(frozen=True)

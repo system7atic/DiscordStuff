@@ -30,6 +30,15 @@ class SeenPostStore(Protocol):
     async def record_seen(self, deals: Sequence[DealPost]) -> None: ...
 
 
+class SiteCheckError(Exception):
+    """Checking one Deal site failed outside reading its feed, such as in the
+    database. Raised once the other sites are done, so the scheduler DMs it."""
+
+    def __init__(self, site_name: str, cause: Exception) -> None:
+        super().__init__(f"checking {site_name} failed: {describe_exception(cause)}")
+        self.__cause__ = cause
+
+
 class _Feed(NamedTuple):
     posts: list[DealPost]
     deals: list[DealPost]
@@ -69,14 +78,16 @@ class JapanFlightsJob:
         self._health = SiteHealth()
         # When each site that answered 429 may be asked again.
         self._resume_at: dict[DealSite, datetime] = {}
+        # Each site's last read already DMed as a gap, so it's DMed once.
+        self._gap_reported_for: dict[DealSite, datetime] = {}
 
     async def run(self, notifier: Notifier) -> None:
-        """Checks every site, so one site failing never stops the other.
-        Database and posting failures propagate to the scheduler, which DMs
-        them. A site with new deals is only marked read once they're posted, so
-        if posting keeps failing until they drop out of its feed, the missed-deal
-        DM still goes out."""
-        checks = [check for site in DealSite if (check := await self._check(site, notifier))]
+        """Checks every site, so one site failing never stops the other, even
+        when it's the database that fails. Database and posting failures still
+        reach the scheduler, which DMs them. A site with new deals is only marked
+        read once they're posted, so if posting keeps failing until they drop out
+        of its feed, the missed-deal DM still goes out."""
+        checks, failure = await self._check_all(notifier)
         await self._mark_read(check for check in checks if not check.new_deals)
         new_deals = sorted(
             (deal for check in checks for deal in check.new_deals),
@@ -91,6 +102,26 @@ class JapanFlightsJob:
                 summary.refused,
             )
         await self._mark_read(check for check in checks if check.new_deals)
+        if failure is not None:
+            raise failure
+
+    async def _check_all(self, notifier: Notifier) -> tuple[list[_SiteCheck], Exception | None]:
+        """Each site's check. One that fails outside reading the feed, such as
+        in the database, is logged and skipped, and the first such failure is
+        returned to raise once the other sites' deals are posted."""
+        checks: list[_SiteCheck] = []
+        failure: Exception | None = None
+        for site in DealSite:
+            try:
+                check = await self._check(site, notifier)
+            except Exception as exc:
+                name = SITES[site].display_name
+                logger.exception("Couldn't check %s for Japan flight deals", name)
+                failure = failure or SiteCheckError(name, exc)
+                continue
+            if check is not None:
+                checks = [*checks, check]
+        return checks, failure
 
     async def _check(self, site: DealSite, notifier: Notifier) -> _SiteCheck | None:
         """The site's Japan flight deals not posted yet. The first successful
@@ -129,9 +160,10 @@ class JapanFlightsJob:
         """The site's posts and the Japan flight deals among them, or None if it
         couldn't or mustn't be read now. Any failure reading it, even a bug,
         counts against the site's health rather than stopping the other site."""
+        name = SITES[site].display_name
         resume_at = self._resume_at.get(site)
         if resume_at is not None and self._clock() < resume_at:
-            logger.info("Skipping %s, asked to wait until %s", SITES[site].display_name, resume_at)
+            logger.info("Skipping %s, asked to wait until %s", name, resume_at)
             return None
         try:
             posts = await self._fetcher.fetch(site)
@@ -149,7 +181,7 @@ class JapanFlightsJob:
             await self._health.record_failure(site, exc, notifier)
             return None
         except Exception as exc:
-            logger.exception("Unexpected error reading %s", SITES[site].display_name)
+            logger.exception("Unexpected error reading %s", name)
             error = DealSiteError(f"unexpected error: {describe_exception(exc)}")
             await self._health.record_failure(site, error, notifier)
             return None
@@ -165,11 +197,17 @@ class JapanFlightsJob:
     ) -> None:
         """A feed only holds a site's newest posts. If even its oldest is newer
         than the last read, posts in between have dropped out of it unseen, after
-        the bot was off or the site failed for longer than the feed reaches back."""
+        the bot was off or the site failed for longer than the feed reaches back.
+        DMed once per gap: while posting keeps failing, the site's last read
+        doesn't move, and the same gap would otherwise be DMed every poll."""
         oldest = min((post.published_at for post in posts), default=None)
         if oldest is None or oldest <= last_read_at:
             return
-        name = SITES[site].display_name
+        if self._gap_reported_for.get(site) == last_read_at:
+            return
+        self._gap_reported_for = {**self._gap_reported_for, site: last_read_at}
+        info = SITES[site]
+        name = info.display_name
         logger.warning(
             "%s feed reaches back to %s, but was last read %s: deals may have been missed",
             name,
@@ -185,6 +223,6 @@ class JapanFlightsJob:
                     "posted in between wasn't seen. Its Japan flight deals can be checked "
                     "by hand at the link."
                 ),
-                url=SITES[site].browse_url,
+                url=info.browse_url,
             )
         )

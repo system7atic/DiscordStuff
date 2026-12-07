@@ -41,9 +41,10 @@ def parse_feed(site: DealSite, body: bytes) -> list[DealPost]:
     posts = list(_readable_posts(site, entries))
     if entries and not posts:
         raise FeedParseError(f"none of its {len(entries)} entries could be read")
-    # Later indexes are assigned first, so each ID keeps its first index.
-    first_index = {post.post_id: index for index, post in reversed(list(enumerate(posts)))}
-    return [post for index, post in enumerate(posts) if first_index[post.post_id] == index]
+    first_by_id: dict[str, DealPost] = {}
+    for post in posts:
+        first_by_id.setdefault(post.post_id, post)
+    return list(first_by_id.values())
 
 
 def _readable_posts(site: DealSite, entries: list[ET.Element]) -> Iterator[DealPost]:

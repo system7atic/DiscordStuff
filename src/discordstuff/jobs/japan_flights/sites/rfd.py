@@ -31,13 +31,13 @@ def goes_vancouver_to_japan(post: DealPost) -> bool:
     Japan."""
     if not wording.is_about_flying(post.title):
         return False
-    route = _LEADING_TAGS.sub("", post.title)
+    route = wording.JAPANESE_AIRLINE_NAMES.sub(" ", _LEADING_TAGS.sub("", post.title))
     if wording.names_japan(route):
         return _leaves_vancouver(route, post.summary) and _heads_to_japan(route)
     return (
         _title_origin(route) is True
         and bool(wording.ASIA.search(route))
-        and wording.names_japan(post.summary)
+        and wording.says_japan(post.summary)
     )
 
 
@@ -63,12 +63,10 @@ def _title_origin(route: str) -> bool | None:
 
 
 def _heads_to_japan(route: str) -> bool:
-    """False for a title going the other way, like "Tokyo to Vancouver": one
-    that names Vancouver only after every Japanese place, without "from"."""
-    origin = wording.ORIGIN.search(route)
-    if origin is None or wording.FROM_ORIGIN.search(route):
+    """False only for a title written as a route the other way, like "Tokyo to
+    Vancouver" or "NRT-YVR". Sale titles often list where they leave from last
+    ("Tokyo flights from Calgary/Vancouver", "Tokyo $679 return (YVR, YYC)"),
+    and those still head to Japan."""
+    if wording.FROM_ORIGIN.search(route) or wording.VANCOUVER_TO_JAPAN.search(route):
         return True
-    places = [*wording.JAPAN_PLACES.finditer(route), *wording.JAPAN_AIRPORT_CODES.finditer(route)]
-    return any(place.start() > origin.start() for place in places) or bool(
-        wording.YVR_TO_JAPAN_ROUTE.search(route)
-    )
+    return not wording.JAPAN_TO_VANCOUVER.search(route)

@@ -116,10 +116,10 @@ Feed failures are DMed to `ALERT_LIST`: once when a member's feed returns 404, a
 Posts new round-trip flight deals from Vancouver to Japan from two sites, every `JAPAN_FLIGHTS_INTERVAL_SECONDS` (default 1800). A sale from all of B.C. or Western Canada counts, since it includes Vancouver; one from only Victoria or another airport doesn't. Entirely separate from the other jobs. Each site's rules live in their own module under `jobs/japan_flights/sites/`.
 
 - **RedFlagDeals:** reads the Atom feed of new Hot Deals posts (`/feed/forum/9`). RFD has no usable tags, so the wording decides:
-  - The title has to be about flying (an airline, "flights", "return", "nonstop", an airport code, …), and neither the title nor the post's text may say it's one way only. A title about hotels, an eSIM, a JR Pass or the like only counts if it also says "flight" or "airfare" ("flight + hotel").
-  - Then either the title names somewhere in Japan (Tokyo, Osaka, Hiroshima, NRT, "yvr-kix", …) and leaves from Vancouver, or it's a "Vancouver to Asia" sale whose text names Japan.
-  - Leaving from Vancouver means the title names Vancouver or YVR, or a sale from all of B.C. or Western Canada. A title naming only somewhere else ("Calgary to Tokyo", "Victoria, B.C. to Tokyo") doesn't count, even if the text mentions Vancouver. A title naming nowhere in Canada counts if the text says the flights leave Vancouver ("from Vancouver", "YVR to"), and not "not from Vancouver".
-  - A title going the other way, like "Tokyo to Vancouver", doesn't count.
+  - The title has to be about flying (an airline, "flights", "return", "nonstop", an airport code, …), and neither the title nor the post's text may say it's one way only. A title about hotels, an eSIM, a JR Pass or the like only counts if it also says "flight" or "airfare" ("flight + hotel"). "Fly" alone only counts beside a price ("Fly Vancouver to Tokyo from $699").
+  - Then either the title names somewhere in Japan (Tokyo, Osaka, Hiroshima, NRT, "yvr-kix", …) and leaves from Vancouver, or it's a "Vancouver to Asia" sale whose text names Japan (and not "Not Japan"). An airline's name, like Japan Airlines, doesn't count as naming Japan.
+  - Leaving from Vancouver means the title names Vancouver or YVR, or a sale from all of B.C. or Western Canada. A title naming only somewhere else ("Calgary to Tokyo", "Victoria, B.C. to Tokyo") doesn't count, even if the text mentions Vancouver. A title naming nowhere in Canada counts if the text says the flights leave Vancouver ("from Vancouver", "YVR to"), and not "not from Vancouver" or "Vancouver to Tokyo is excluded".
+  - A title written as a route the other way, like "Tokyo to Vancouver" or "NRT-YVR", doesn't count. Vancouver named after Japan otherwise still counts, since sales often list where they leave from last ("Tokyo flights from Calgary/Vancouver", "Tokyo $679 return (YVR, YYC)").
   - The feed only holds the latest 15 posts, about 8 hours' worth, so keep the interval well under that.
 - **YVR Deals:** reads its Atom feed (`/atom/1`), where every post is tagged with its origin and destinations. A post counts when it's tagged `japan` and `vancouver` or `yvr`, and nothing in it says one way only.
 
@@ -132,14 +132,15 @@ Turning the job on doesn't post what's already there: the first time it reads ea
 
 Failures are DMed to `ALERT_LIST`, and one site failing never stops the other:
 
-- A site blocking the bot (a 401 or 403, or a redirect to another host, such as RFD's paid bot-access service, tollbit) is DMed straight away, explaining what happened.
+- A site blocking the bot (a 401 or 403, or a redirect to another host, such as RFD's paid bot-access service, tollbit) is DMed straight away, explaining what happened and what that site is known to do with bots.
 - A block is explained even if the site was already reported as failing for another reason.
 - Any other failure, a 429 included, is DMed once it has happened 3 polls in a row. That includes a feed none of whose posts can be read (the site has likely changed its format), and an unexpected error in the bot's own code.
 - Either way, there's a follow-up DM when the site works again.
 - A 429 skips that site until its Retry-After (seconds or a date) has passed: 30 minutes if it gives none or one that can't be read, 6 hours at most. No DM until the 3rd in a row.
-- If a site's feed no longer reaches back to the last time it was read (the bot was off, or the site failed, for longer than the feed covers), deals may have been missed. That's DMed with a link to browse the site's Japan flight deals by hand.
+- If a site's feed no longer reaches back to the last time it was read (the bot was off, or the site failed, for longer than the feed covers), deals may have been missed. That's DMed once, with a link to browse the site's Japan flight deals by hand.
 - Deals Discord refuses outright are skipped rather than retried forever, with one DM listing them all.
 - If posting fails any other way (Discord or the database is down), the failure DM says how many deals went out first, and the rest retry next poll. A site isn't marked read until its deals are posted, so if the failure lasts longer than its feed reaches back, the missed-deal DM still goes out.
+- If the database fails while checking one site, the other site is still checked and its deals posted, and the failure is DMed afterwards.
 
 ## Development
 
