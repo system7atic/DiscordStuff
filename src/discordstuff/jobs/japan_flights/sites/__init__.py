@@ -1,28 +1,55 @@
-"""Each Deal site's own rules, in one module per site. Adding a site means a new
-DealSite (with its details in models.py), a module here, and an entry in
-SITE_RULES."""
+"""Every Deal site, in one registry. Each site's own rules live in a module here;
+adding a site means a new DealSite, a module, and an entry in SITES."""
 
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from discordstuff.jobs.japan_flights import wording
 from discordstuff.jobs.japan_flights.models import DealPost, DealSite
 from discordstuff.jobs.japan_flights.sites import rfd, yvr_deals
 
 
 @dataclass(frozen=True)
-class SiteRules:
+class Site:
+    display_name: str
+    # Its public Atom feed, the only page the job reads.
+    feed_url: str
+    # Where a person can look for Japan flight deals the feed no longer holds.
+    browse_url: str
     # The post's ID and the link to show, from one feed entry. Raises
     # BadEntryError when the entry lacks them.
     identify: Callable[[ET.Element], tuple[str, str]]
-    is_japan_flight_deal: Callable[[DealPost], bool]
+    # The site's own test for a flight from Vancouver to Japan. Every site's
+    # deals must also be round trips, which is_japan_flight_deal checks.
+    goes_vancouver_to_japan: Callable[[DealPost], bool]
 
 
-SITE_RULES: dict[DealSite, SiteRules] = {
-    DealSite.RFD: SiteRules(rfd.identify, rfd.is_japan_flight_deal),
-    DealSite.YVR_DEALS: SiteRules(yvr_deals.identify, yvr_deals.is_japan_flight_deal),
+SITES: dict[DealSite, Site] = {
+    DealSite.RFD: Site(
+        display_name="RedFlagDeals",
+        # New posts in RFD's Hot Deals forum, where flight deals are posted:
+        # the latest 15, about 8 hours' worth.
+        feed_url="https://forums.redflagdeals.com/feed/forum/9",
+        # Hot Deals filtered to the Travel > Flights category.
+        browse_url="https://forums.redflagdeals.com/hot-deals-f9/?c=5159",
+        identify=rfd.identify,
+        goes_vancouver_to_japan=rfd.goes_vancouver_to_japan,
+    ),
+    DealSite.YVR_DEALS: Site(
+        display_name="YVR Deals",
+        # YVR Deals' latest 5 posts, each tagged with its origin and destinations.
+        feed_url="https://yvrdeals.com/atom/1",
+        browse_url="https://yvrdeals.com/tag/japan",
+        identify=yvr_deals.identify,
+        goes_vancouver_to_japan=yvr_deals.goes_vancouver_to_japan,
+    ),
 }
 
 
 def is_japan_flight_deal(post: DealPost) -> bool:
-    return SITE_RULES[post.site].is_japan_flight_deal(post)
+    """A round trip from Vancouver to Japan: nothing in the post may say it's one
+    way only, and the site's own rules must find the route."""
+    if wording.is_one_way_only(f"{post.title}\n{post.summary}"):
+        return False
+    return SITES[post.site].goes_vancouver_to_japan(post)

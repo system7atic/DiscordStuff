@@ -9,6 +9,7 @@ from typing import Any
 import discord
 
 from discordstuff.jobs.japan_flights.models import DealPost
+from discordstuff.jobs.japan_flights.sites import SITES
 
 EMBED_COLOUR = discord.Color.from_rgb(188, 0, 45)  # the red of Japan's flag
 # Discord allows at most 10 embeds per message.
@@ -49,7 +50,7 @@ def deal_embed(deal: DealPost) -> discord.Embed:
         colour=EMBED_COLOUR,
         timestamp=deal.published_at,
     )
-    embed.set_author(name=deal.site.display_name)
+    embed.set_author(name=SITES[deal.site].display_name)
     return embed
 
 

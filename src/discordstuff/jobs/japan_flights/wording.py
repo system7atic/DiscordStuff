@@ -15,6 +15,8 @@ _OTHER_ORIGINS = (
     r"yyz|yyc|yeg|yul|yow|ywg|yhz|yqb|yqr|yxe|yyj|ylw|yxx|ycd|yqq|yka|yxs"
 )
 
+VANCOUVER = re.compile(rf"(?<!\w)({_VANCOUVER_NAMES})(?!\w)", re.IGNORECASE)
+# Vancouver, or a sale from all of B.C. or the West.
 ORIGIN = re.compile(rf"(?<!\w)({_ORIGIN_NAMES})(?!\w)", re.IGNORECASE)
 FROM_ORIGIN = re.compile(rf"\bfrom\s+({_ORIGIN_NAMES})(?!\w)", re.IGNORECASE)
 OTHER_ORIGIN = re.compile(rf"\b({_OTHER_ORIGINS})\b", re.IGNORECASE)
@@ -47,6 +49,14 @@ FLYING = re.compile(
     r"philippine airlines|air transat|aeroplan)\b",
     re.IGNORECASE,
 )
+# Japan trips that aren't flights. A title naming one is only about flying if it
+# also says flight or airfare ("flight + hotel"), not just "fly from Vancouver".
+_NOT_A_FLIGHT = re.compile(
+    r"\b(hotels?|resorts?|ryokan|e-?sims?|sim cards?|jr pass|rail pass(es)?|cruises?|tours?|"
+    r"ramen)\b",
+    re.IGNORECASE,
+)
+_SAYS_FLIGHT = re.compile(r"\b(flights?|airfares?)\b", re.IGNORECASE)
 _ONE_WAY = re.compile(r"\bone[- ]way\b", re.IGNORECASE)
 _ROUND_TRIP = re.compile(r"\b(return|roundtrip|round[- ]trip|r/t)\b", re.IGNORECASE)
 
@@ -60,6 +70,8 @@ def names_japan_code(text: str) -> bool:
 
 
 def is_about_flying(title: str) -> bool:
+    if _NOT_A_FLIGHT.search(title) and not _SAYS_FLIGHT.search(title):
+        return False
     return bool(FLYING.search(title) or names_japan_code(title))
 
 

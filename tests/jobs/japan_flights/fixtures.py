@@ -1,12 +1,11 @@
 """Atom feeds shaped like the real RFD and YVR Deals ones, and stand-ins for the
 Japan flights job's collaborators."""
 
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, Sequence
 from datetime import UTC, datetime, timedelta
 from xml.sax.saxutils import escape
 
-from discordstuff.jobs.japan_flights.job import PublishResult, SiteReads
-from discordstuff.jobs.japan_flights.models import DealPost, DealSite
+from discordstuff.jobs.japan_flights.models import DealPost, DealSite, PublishResult, SiteReads
 from discordstuff.notifications.base import Notification
 
 T0 = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
@@ -21,7 +20,7 @@ def atom(*entries: str, title: str = "Feed") -> bytes:
 
 
 def rfd_entry(
-    thread_id: int,
+    post_id: int,
     title: str,
     *,
     content: str = "<p>Deal details</p>",
@@ -29,8 +28,8 @@ def rfd_entry(
 ) -> str:
     """RFD escapes its titles twice, so a `"` arrives as `&amp;quot;`."""
     link = (
-        f"https://forums.redflagdeals.com/viewtopic.php?t={thread_id}"
-        f"&amp;p={thread_id * 10}#p{thread_id * 10}"
+        f"https://forums.redflagdeals.com/viewtopic.php?t={post_id}"
+        f"&amp;p={post_id * 10}#p{post_id * 10}"
     )
     return (
         f"<entry><title>{escape(escape(title))}</title>"
@@ -132,14 +131,18 @@ class FakeSeen:
 
 
 class FakePublisher:
-    """Posts each deal in its own message, refusing the IDs in `refuse`."""
+    """Posts each deal in its own message, refusing the IDs in `refuse` and
+    failing (as Discord being down would) on any in `fail_on`."""
 
-    def __init__(self, refuse: Sequence[str] = ()) -> None:
+    def __init__(self, refuse: Sequence[str] = (), fail_on: Sequence[str] = ()) -> None:
         self.refuse = set(refuse)
+        self.fail_on = set(fail_on)
         self.posted: list[DealPost] = []
 
-    async def publish(self, deals: Sequence[DealPost]) -> AsyncIterator[PublishResult]:
+    async def publish(self, deals: Sequence[DealPost]) -> AsyncGenerator[PublishResult, None]:
         for deal in deals:
+            if deal.post_id in self.fail_on:
+                raise RuntimeError("Discord is down")
             if deal.post_id in self.refuse:
                 yield PublishResult((deal,), "400 Bad Request")
                 continue

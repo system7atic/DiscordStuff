@@ -1,13 +1,12 @@
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
-from typing import Any, Protocol
+from collections.abc import AsyncGenerator, AsyncIterator, Sequence
+from typing import Protocol
 
 import discord
 
 from discordstuff.errors import describe_exception
 from discordstuff.jobs.japan_flights.discord.messages import DealMessage, chunk_deals, mentions
-from discordstuff.jobs.japan_flights.job import PublishResult
-from discordstuff.jobs.japan_flights.models import DealPost
+from discordstuff.jobs.japan_flights.models import DealPost, PublishResult
 from discordstuff.notifications.discord.client import DiscordClient
 
 logger = logging.getLogger(__name__)
@@ -16,8 +15,17 @@ logger = logging.getLogger(__name__)
 # Anything else, such as a 5xx or a permissions error, can recover.
 HTTP_BAD_REQUEST = 400
 
-# Sends one message: a channel's `send`.
-MessageSender = Callable[..., Awaitable[Any]]
+
+class MessageSender(Protocol):
+    """Sends one message: a channel's `send`."""
+
+    async def __call__(
+        self,
+        *,
+        content: str | None,
+        embeds: list[discord.Embed],
+        allowed_mentions: discord.AllowedMentions,
+    ) -> object: ...
 
 
 class JapanFlightSubscriberSource(Protocol):
@@ -38,16 +46,16 @@ class DiscordDealPublisher:
         self._channel_id = channel_id
         self._japan_flight_subscribers = japan_flight_subscribers
 
-    async def publish(self, deals: Sequence[DealPost]) -> AsyncIterator[PublishResult]:
+    async def publish(self, deals: Sequence[DealPost]) -> AsyncGenerator[PublishResult, None]:
         channel = await self._channel()
         subscriber_ids = await self._japan_flight_subscribers.list_all()
-        async for result in post_deals(channel.send, deals, subscriber_ids):
-            yield result
         logger.info(
-            "Sent %d Japan flight deals to %d Japan flight subscribers",
+            "Posting %d Japan flight deals, mentioning %d Japan flight subscribers",
             len(deals),
             len(subscriber_ids),
         )
+        async for result in post_deals(channel.send, deals, subscriber_ids):
+            yield result
 
     async def _channel(self) -> discord.abc.Messageable:
         # Repeats the other Jobs' lookup rather than sharing it, so this Job

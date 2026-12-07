@@ -1,7 +1,7 @@
 import pytest
 
 from discordstuff.jobs.japan_flights.models import DealSite
-from discordstuff.jobs.japan_flights.sites import SITE_RULES, is_japan_flight_deal
+from discordstuff.jobs.japan_flights.sites import SITES, is_japan_flight_deal
 from tests.jobs.japan_flights.fixtures import post
 
 pytestmark = pytest.mark.unit
@@ -23,6 +23,9 @@ RFD_DEALS = {
     "asia-sale": ("[Air Canada] Vancouver to Asia sale - return fares", "Tokyo from $799."),
     "from-vancouver": ("[JAL] Tokyo and Osaka flights from Vancouver $900", ""),
     "one-way-and-return": ("[ZIPAIR] Vancouver to Tokyo $400 one-way, $750 return", ""),
+    "bc-and-vancouver": ("[WestJet] Vancouver, BC to Tokyo $800 return", ""),
+    "flight-and-hotel": ("[Air Canada Vacations] Vancouver to Tokyo flight + hotel $1500", ""),
+    "fly-from-vancouver": ("[ZIPAIR] Fly Vancouver to Tokyo from $699", ""),
 }
 RFD_NON_DEALS = {
     "other-origin": ("[Air Canada] Calgary to Tokyo, Osaka - $684 to $718 roundtrip", ""),
@@ -35,6 +38,12 @@ RFD_NON_DEALS = {
         "Not available from Vancouver.",
     ),
     "victoria-only": ("[WestJet] Victoria (YYJ) to Tokyo $850 return", ""),
+    "victoria-bc": ("[WestJet] Victoria, B.C. to Tokyo $800 return", ""),
+    "victoria-bc-no-dots": ("[WestJet] Victoria BC to Osaka flights $750 roundtrip", ""),
+    "kelowna-bc": ("[WestJet] Kelowna, BC - Tokyo direct $900 return", ""),
+    "victoria-bc-asia-sale": ("[Air Canada] Victoria, BC to Asia sale - return fares", "Tokyo."),
+    "hotels-fly-from-vancouver": ("[Expedia] Japan hotels 30% off, fly from Vancouver", ""),
+    "jr-pass": ("[Klook] JR Pass 7 days, fly into Tokyo from Vancouver", ""),
     "negated-departure": ("[ZIPAIR] Tokyo flights $699 return", "Sadly not from Vancouver."),
     "japan-only-on-the-way": (
         "[Philippine Airlines] Vancouver to Manila $900 return",
@@ -102,4 +111,4 @@ def test_a_one_way_only_yvr_deals_post_doesnt_match(title: str, summary: str) ->
 
 
 def test_every_site_has_rules() -> None:
-    assert set(SITE_RULES) == set(DealSite)
+    assert set(SITES) == set(DealSite)

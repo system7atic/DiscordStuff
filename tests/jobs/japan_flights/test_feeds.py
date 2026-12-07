@@ -9,7 +9,7 @@ from tests.jobs.japan_flights.fixtures import atom, rfd_entry, yvr_entry
 pytestmark = pytest.mark.unit
 
 
-def test_an_rfd_thread_is_identified_and_linked_by_its_thread_id() -> None:
+def test_an_rfd_post_is_identified_and_linked_by_its_post_id() -> None:
     body = atom(
         rfd_entry(
             2835714,
@@ -66,13 +66,33 @@ def test_a_malformed_entry_is_skipped_without_losing_the_rest(bad_entry: str) ->
     assert [post.post_id for post in posts] == ["2"]
 
 
-def test_an_rfd_link_without_a_thread_id_is_skipped() -> None:
+def test_an_rfd_link_without_a_post_id_is_skipped() -> None:
     entry = (
         '<entry><title>Odd</title><link href="https://forums.redflagdeals.com/"/>'
         "<published>2026-12-06T17:03:14Z</published></entry>"
     )
 
-    assert parse_feed(DealSite.RFD, atom(entry)) == []
+    posts = parse_feed(DealSite.RFD, atom(entry, rfd_entry(2, "Good deal")))
+
+    assert [post.post_id for post in posts] == ["2"]
+
+
+def test_a_feed_whose_every_entry_is_malformed_raises() -> None:
+    """Likely a change of format: counted as a failure, not as an empty feed."""
+    with pytest.raises(FeedParseError, match="none of its 2 entries"):
+        parse_feed(DealSite.RFD, atom(rfd_entry(1, ""), rfd_entry(2, "")))
+
+
+def test_an_empty_feed_is_no_failure() -> None:
+    assert parse_feed(DealSite.RFD, atom()) == []
+
+
+def test_a_skipped_entry_is_logged_with_what_identifies_it(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    parse_feed(DealSite.RFD, atom(rfd_entry(1, ""), rfd_entry(2, "Good deal")))
+
+    assert "viewtopic.php?t=1" in caplog.text
 
 
 @pytest.mark.parametrize(

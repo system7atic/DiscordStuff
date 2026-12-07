@@ -73,7 +73,7 @@ def _parse_int(name: str, raw: str) -> int:
 
 
 def _parse_enabled_jobs(raw: str) -> frozenset[str]:
-    """Names only: main checks them against the Jobs it knows."""
+    """Names only: job_registry checks them against the Jobs it knows."""
     return frozenset(name.strip() for name in raw.split(",") if name.strip())
 
 

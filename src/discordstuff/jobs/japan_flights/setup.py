@@ -1,5 +1,6 @@
-"""Builds the Japan flights job and registers its commands. Called from main only
-when `japan-flights` is an Enabled job, so with it off nothing here runs."""
+"""Builds the Japan flights job and registers its commands. Called from
+job_registry only when `japan-flights` is an Enabled job, so with it off nothing
+here runs."""
 
 from datetime import UTC, datetime
 

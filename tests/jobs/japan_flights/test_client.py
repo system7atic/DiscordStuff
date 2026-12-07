@@ -10,7 +10,7 @@ from discordstuff.jobs.japan_flights.client import (
     SiteBlockedError,
 )
 from discordstuff.jobs.japan_flights.models import DealSite
-from tests.jobs.japan_flights.fixtures import atom, rfd_entry
+from tests.jobs.japan_flights.fixtures import T0, atom, rfd_entry
 
 pytestmark = pytest.mark.unit
 
@@ -18,7 +18,7 @@ Handler = Callable[[httpx.Request], httpx.Response]
 
 
 def _client(handler: Handler) -> DealSiteClient:
-    return DealSiteClient(transport=httpx.MockTransport(handler))
+    return DealSiteClient(transport=httpx.MockTransport(handler), clock=lambda: T0)
 
 
 def _always(response: httpx.Response) -> Handler:
@@ -72,10 +72,29 @@ async def test_a_refusal_is_a_block(status: int) -> None:
 
 @pytest.mark.parametrize(
     ("headers", "expected_seconds"),
-    [({"Retry-After": "120"}, 120), ({}, 1800), ({"Retry-After": "999999"}, 21600)],
-    ids=["retry-after-given", "retry-after-missing", "retry-after-capped"],
+    [
+        ({"Retry-After": "120"}, 120),
+        ({}, 1800),
+        ({"Retry-After": "999999"}, 21600),
+        ({"Retry-After": "Sun, 06 Dec 2026 14:00:00 GMT"}, 7200),
+        ({"Retry-After": "Sun, 06 Dec 2026 11:00:00 GMT"}, 0),
+        # A raw byte httpx reads as Latin-1 "²", which passes str.isdigit().
+        ({"Retry-After": b"\xb2"}, 1800),
+        ({"Retry-After": "soon"}, 1800),
+    ],
+    ids=[
+        "retry-after-given",
+        "retry-after-missing",
+        "retry-after-capped",
+        "retry-after-date",
+        "retry-after-date-passed",
+        "retry-after-non-ascii-digit",
+        "retry-after-unreadable",
+    ],
 )
-async def test_a_429_says_how_long_to_wait(headers: dict[str, str], expected_seconds: int) -> None:
+async def test_a_429_says_how_long_to_wait(
+    headers: dict[str, str | bytes], expected_seconds: int
+) -> None:
     response = httpx.Response(429, headers=headers)
 
     with pytest.raises(RateLimitedError) as caught:

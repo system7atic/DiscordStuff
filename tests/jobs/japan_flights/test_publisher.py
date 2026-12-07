@@ -5,8 +5,7 @@ import discord
 import pytest
 
 from discordstuff.jobs.japan_flights.discord.publisher import post_deals
-from discordstuff.jobs.japan_flights.job import PublishResult
-from discordstuff.jobs.japan_flights.models import DealPost, DealSite
+from discordstuff.jobs.japan_flights.models import DealPost, DealSite, PublishResult
 from tests.jobs.japan_flights.fixtures import post
 
 pytestmark = pytest.mark.unit

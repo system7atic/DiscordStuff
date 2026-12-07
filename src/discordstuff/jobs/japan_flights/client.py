@@ -1,3 +1,6 @@
+from collections.abc import Callable
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from urllib.parse import urljoin, urlparse
 
 import httpx
@@ -5,6 +8,7 @@ import httpx
 from discordstuff.errors import describe_exception
 from discordstuff.jobs.japan_flights.feeds import FeedParseError, parse_feed
 from discordstuff.jobs.japan_flights.models import DealPost, DealSite
+from discordstuff.jobs.japan_flights.sites import SITES
 
 # Honest about who's asking, without naming any person behind the bot. Both
 # sites' robots.txt allow it; RFD turns away AI agents by name.
@@ -39,15 +43,25 @@ class RateLimitedError(DealSiteError):
         self.retry_after_seconds = retry_after_seconds
 
 
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
 class DealSiteClient:
-    def __init__(self, transport: httpx.AsyncBaseTransport | None = None) -> None:
+    def __init__(
+        self,
+        transport: httpx.AsyncBaseTransport | None = None,
+        clock: Callable[[], datetime] = _utc_now,
+    ) -> None:
         self._transport = transport
+        # Only for a Retry-After given as a date.
+        self._clock = clock
 
     async def fetch(self, site: DealSite) -> list[DealPost]:
         """Raises DealSiteError (or a subclass) for every expected failure.
         Redirects aren't followed, so a site sending the bot elsewhere is seen
         as a failure rather than fetched."""
-        feed_url = site.details.feed_url
+        feed_url = SITES[site].feed_url
         try:
             async with httpx.AsyncClient(
                 headers={"User-Agent": USER_AGENT},
@@ -58,14 +72,14 @@ class DealSiteClient:
                 response = await http_client.get(feed_url)
         except httpx.HTTPError as exc:
             raise DealSiteError(describe_exception(exc)) from exc
-        _raise_for_status(feed_url, response)
+        _raise_for_status(feed_url, response, self._clock())
         try:
             return parse_feed(site, response.content)
         except FeedParseError as exc:
             raise DealSiteError(f"unreadable feed: {exc}") from exc
 
 
-def _raise_for_status(feed_url: str, response: httpx.Response) -> None:
+def _raise_for_status(feed_url: str, response: httpx.Response, now: datetime) -> None:
     status = response.status_code
     if response.is_redirect:
         location = urljoin(feed_url, response.headers.get("Location", ""))
@@ -76,12 +90,30 @@ def _raise_for_status(feed_url: str, response: httpx.Response) -> None:
     if status in REFUSED_STATUSES:
         raise SiteBlockedError(f"HTTP {status}")
     if status == httpx.codes.TOO_MANY_REQUESTS:
-        raise RateLimitedError(_retry_after_seconds(response))
+        raise RateLimitedError(_retry_after_seconds(response, now))
     if status != httpx.codes.OK:
         raise DealSiteError(f"HTTP {status}")
 
 
-def _retry_after_seconds(response: httpx.Response) -> int:
+def _retry_after_seconds(response: httpx.Response, now: datetime) -> int:
+    """Retry-After is either seconds or an HTTP date. Anything else, or none,
+    waits the default."""
     raw = response.headers.get("Retry-After", "").strip()
-    seconds = int(raw) if raw.isdigit() else DEFAULT_RETRY_AFTER_SECONDS
-    return min(seconds, MAX_RETRY_AFTER_SECONDS)
+    seconds = _seconds_until(raw, now)
+    if seconds is None:
+        seconds = DEFAULT_RETRY_AFTER_SECONDS
+    return max(0, min(seconds, MAX_RETRY_AFTER_SECONDS))
+
+
+def _seconds_until(raw: str, now: datetime) -> int | None:
+    # ASCII only: "\u00b2".isdigit() is true, but int() can't read it.
+    if raw.isascii() and raw.isdigit():
+        return int(raw)
+    try:
+        moment = parsedate_to_datetime(raw)
+    except (TypeError, ValueError, IndexError):
+        return None
+    if moment.tzinfo is None:
+        # "-0000" means UTC with no source zone, read as a naive time.
+        moment = moment.replace(tzinfo=UTC)
+    return int((moment - now).total_seconds())

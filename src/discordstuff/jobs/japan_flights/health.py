@@ -2,6 +2,7 @@ import logging
 
 from discordstuff.jobs.japan_flights.client import DealSiteError, SiteBlockedError
 from discordstuff.jobs.japan_flights.models import DealSite
+from discordstuff.jobs.japan_flights.sites import SITES
 from discordstuff.notifications.base import Notification, Notifier
 
 logger = logging.getLogger(__name__)
@@ -33,7 +34,7 @@ class SiteHealth:
         failures = self._failures.get(site, 0) + 1
         self._failures = {**self._failures, site: failures}
         logger.warning(
-            "Couldn't read the %s feed (%d in a row): %s", site.display_name, failures, error
+            "Couldn't read the %s feed (%d in a row): %s", SITES[site].display_name, failures, error
         )
         if isinstance(error, SiteBlockedError):
             if site not in self._reported_blocked:
@@ -49,16 +50,18 @@ class SiteHealth:
         if not failures:
             return
         self._failures = {**self._failures, site: 0}
-        logger.info("The %s feed is readable again after %d failures", site.display_name, failures)
+        logger.info(
+            "The %s feed is readable again after %d failures", SITES[site].display_name, failures
+        )
         if not self._was_reported(site):
             return
         self._reported_failing = self._reported_failing - {site}
         self._reported_blocked = self._reported_blocked - {site}
         await notifier.send_error(
             Notification(
-                title=f"Japan flight deals: {site.display_name} works again",
+                title=f"Japan flight deals: {SITES[site].display_name} works again",
                 body=f"Its feed is readable again after {failures} failed polls.",
-                url=site.details.feed_url,
+                url=SITES[site].feed_url,
             )
         )
 
@@ -68,14 +71,14 @@ class SiteHealth:
 
 def _failing_report(site: DealSite, failures: int, error: DealSiteError) -> Notification:
     return Notification(
-        title=f"Japan flight deals: the {site.display_name} feed keeps failing",
+        title=f"Japan flight deals: the {SITES[site].display_name} feed keeps failing",
         body=f"{failures} polls in a row failed. Latest: {error}\n\n{MISSED_DEALS_NOTE}",
-        url=site.details.feed_url,
+        url=SITES[site].feed_url,
     )
 
 
 def _blocked_report(site: DealSite, error: SiteBlockedError) -> Notification:
-    name = site.display_name
+    name = SITES[site].display_name
     return Notification(
         title=f"Japan flight deals: {name} is blocking the bot",
         body=(
@@ -85,5 +88,5 @@ def _blocked_report(site: DealSite, error: SiteBlockedError) -> Notification:
             f"around that, so no {name} deals are posted until the site serves the feed "
             f"again. It keeps checking each poll.\n\n{MISSED_DEALS_NOTE}"
         ),
-        url=site.details.feed_url,
+        url=SITES[site].feed_url,
     )

@@ -1,34 +1,18 @@
 import logging
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Protocol
+from typing import NamedTuple, Protocol
 
+from discordstuff.errors import describe_exception
 from discordstuff.jobs.japan_flights.client import DealSiteError, RateLimitedError
 from discordstuff.jobs.japan_flights.health import SiteHealth
-from discordstuff.jobs.japan_flights.models import DealPost, DealSite
-from discordstuff.jobs.japan_flights.sites import is_japan_flight_deal
+from discordstuff.jobs.japan_flights.models import DealPost, DealSite, SiteReads
+from discordstuff.jobs.japan_flights.posting import DealPoster, DealPublisher
+from discordstuff.jobs.japan_flights.sites import SITES, is_japan_flight_deal
 from discordstuff.notifications.base import Notification, Notifier
 
 logger = logging.getLogger(__name__)
-
-
-@dataclass(frozen=True)
-class PublishResult:
-    """Japan flight deals that are done with: posted, or refused by Discord for
-    good with the reason why."""
-
-    deals: tuple[DealPost, ...]
-    rejection: str | None = None
-
-
-@dataclass(frozen=True)
-class SiteReads:
-    """When a Deal site was first read (and its deals recorded silently), and
-    when it was last read."""
-
-    seeded_at: datetime
-    last_read_at: datetime
 
 
 class DealPostFetcher(Protocol):
@@ -46,8 +30,19 @@ class SeenPostStore(Protocol):
     async def record_seen(self, deals: Sequence[DealPost]) -> None: ...
 
 
-class DealPublisher(Protocol):
-    def publish(self, deals: Sequence[DealPost]) -> AsyncIterator[PublishResult]: ...
+class _Feed(NamedTuple):
+    posts: list[DealPost]
+    deals: list[DealPost]
+
+
+@dataclass(frozen=True)
+class _SiteCheck:
+    """One seeded site's successful read, waiting for its new deals to post
+    before it's marked read."""
+
+    site: DealSite
+    read_at: datetime
+    new_deals: tuple[DealPost, ...]
 
 
 def _utc_text(moment: datetime) -> str:
@@ -69,7 +64,7 @@ class JapanFlightsJob:
     ) -> None:
         self._fetcher = fetcher
         self._seen = seen
-        self._publisher = publisher
+        self._poster = DealPoster(publisher, seen)
         self._clock = clock
         self._health = SiteHealth()
         # When each site that answered 429 may be asked again.
@@ -77,61 +72,75 @@ class JapanFlightsJob:
 
     async def run(self, notifier: Notifier) -> None:
         """Checks every site, so one site failing never stops the other.
-        Database and Discord errors propagate to the scheduler."""
-        new_deals = [deal for site in DealSite for deal in await self._check(site, notifier)]
+        Database and posting failures propagate to the scheduler, which DMs
+        them. A site with new deals is only marked read once they're posted, so
+        if posting keeps failing until they drop out of its feed, the missed-deal
+        DM still goes out."""
+        checks = [check for site in DealSite if (check := await self._check(site, notifier))]
+        await self._mark_read(check for check in checks if not check.new_deals)
+        new_deals = sorted(
+            (deal for check in checks for deal in check.new_deals),
+            key=lambda deal: deal.published_at,
+        )
         if new_deals:
-            await self._post(sorted(new_deals, key=lambda deal: deal.published_at), notifier)
+            summary = await self._poster.post(new_deals, notifier)
+            logger.info(
+                "Posted %d of %d new Japan flight deals, %d refused by Discord",
+                summary.posted,
+                len(new_deals),
+                summary.refused,
+            )
+        await self._mark_read(check for check in checks if check.new_deals)
 
-    async def _check(self, site: DealSite, notifier: Notifier) -> list[DealPost]:
+    async def _check(self, site: DealSite, notifier: Notifier) -> _SiteCheck | None:
         """The site's Japan flight deals not posted yet. The first successful
         read of a site records its current deals silently, and nothing published
         before it is ever posted, so neither turning the job on nor widening
         what counts as a deal can post deals that are already old."""
-        posts = await self._fetch(site, notifier)
-        if posts is None:
-            return []
+        feed = await self._read(site, notifier)
+        if feed is None:
+            return None
         read_at = self._clock()
-        deals = [post for post in posts if is_japan_flight_deal(post)]
+        name = SITES[site].display_name
         reads = await self._seen.reads(site)
         if reads is None:
-            await self._seen.seed(site, deals, read_at)
+            await self._seen.seed(site, feed.deals, read_at)
             logger.info(
-                "Seeded %s with %d current Japan flight deals, none posted",
-                site.display_name,
-                len(deals),
+                "Seeded %s with %d current Japan flight deals, none posted", name, len(feed.deals)
             )
-            return []
-        await self._report_any_gap(site, posts, reads.last_read_at, notifier)
-        await self._seen.mark_read(site, read_at)
+            return None
+        await self._report_any_gap(site, feed.posts, reads.last_read_at, notifier)
         seen = await self._seen.list_seen(site)
-        new_deals = [
+        new_deals = tuple(
             deal
-            for deal in deals
+            for deal in feed.deals
             if deal.post_id not in seen and deal.published_at > reads.seeded_at
-        ]
+        )
         logger.info(
             "%s: %d posts, %d Japan flight deals, %d new",
-            site.display_name,
-            len(posts),
-            len(deals),
+            name,
+            len(feed.posts),
+            len(feed.deals),
             len(new_deals),
         )
-        return new_deals
+        return _SiteCheck(site, read_at, new_deals)
 
-    async def _fetch(self, site: DealSite, notifier: Notifier) -> list[DealPost] | None:
-        """The site's posts, or None if it couldn't or mustn't be read now."""
+    async def _read(self, site: DealSite, notifier: Notifier) -> _Feed | None:
+        """The site's posts and the Japan flight deals among them, or None if it
+        couldn't or mustn't be read now. Any failure reading it, even a bug,
+        counts against the site's health rather than stopping the other site."""
         resume_at = self._resume_at.get(site)
         if resume_at is not None and self._clock() < resume_at:
-            logger.info("Skipping %s, asked to wait until %s", site.display_name, resume_at)
+            logger.info("Skipping %s, asked to wait until %s", SITES[site].display_name, resume_at)
             return None
         try:
             posts = await self._fetcher.fetch(site)
+            feed = _Feed(posts, [post for post in posts if is_japan_flight_deal(post)])
         except RateLimitedError as exc:
             self._resume_at = {
                 **self._resume_at,
                 site: self._clock() + timedelta(seconds=exc.retry_after_seconds),
             }
-            logger.warning("%s rate limited the bot: %s", site.display_name, exc)
             # Counted like any failure, so a site that keeps asking the bot to
             # wait is DMed once it has done so 3 polls in a row.
             await self._health.record_failure(site, exc, notifier)
@@ -139,8 +148,17 @@ class JapanFlightsJob:
         except DealSiteError as exc:
             await self._health.record_failure(site, exc, notifier)
             return None
+        except Exception as exc:
+            logger.exception("Unexpected error reading %s", SITES[site].display_name)
+            error = DealSiteError(f"unexpected error: {describe_exception(exc)}")
+            await self._health.record_failure(site, error, notifier)
+            return None
         await self._health.record_success(site, notifier)
-        return posts
+        return feed
+
+    async def _mark_read(self, checks: Iterable[_SiteCheck]) -> None:
+        for check in checks:
+            await self._seen.mark_read(check.site, check.read_at)
 
     async def _report_any_gap(
         self, site: DealSite, posts: list[DealPost], last_read_at: datetime, notifier: Notifier
@@ -151,7 +169,7 @@ class JapanFlightsJob:
         oldest = min((post.published_at for post in posts), default=None)
         if oldest is None or oldest <= last_read_at:
             return
-        name = site.display_name
+        name = SITES[site].display_name
         logger.warning(
             "%s feed reaches back to %s, but was last read %s: deals may have been missed",
             name,
@@ -167,27 +185,6 @@ class JapanFlightsJob:
                     "posted in between wasn't seen. Its Japan flight deals can be checked "
                     "by hand at the link."
                 ),
-                url=site.details.browse_url,
+                url=SITES[site].browse_url,
             )
         )
-
-    async def _post(self, deals: list[DealPost], notifier: Notifier) -> None:
-        """Each message's deals are recorded as soon as it's sent, so a failure
-        partway never posts them again. One Discord refuses outright is recorded
-        too, and DMed, rather than retried forever."""
-        posted = 0
-        async for result in self._publisher.publish(deals):
-            await self._seen.record_seen(result.deals)
-            if result.rejection is None:
-                posted += len(result.deals)
-                continue
-            titles = ", ".join(repr(deal.title) for deal in result.deals)
-            logger.error("Discord refused Japan flight deals %s: %s", titles, result.rejection)
-            await notifier.send_error(
-                Notification(
-                    title="Japan flight deals: Discord refused a post",
-                    body=f"Skipped {titles}: {result.rejection}",
-                    url=result.deals[0].url,
-                )
-            )
-        logger.info("Posted %d of %d new Japan flight deals", posted, len(deals))

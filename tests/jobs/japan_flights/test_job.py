@@ -7,6 +7,7 @@ from discordstuff.jobs.japan_flights.client import (
 )
 from discordstuff.jobs.japan_flights.job import JapanFlightsJob
 from discordstuff.jobs.japan_flights.models import DealSite
+from discordstuff.jobs.japan_flights.posting import PublishInterruptedError
 from tests.jobs.japan_flights.fixtures import (
     T0,
     FakeClock,
@@ -233,3 +234,57 @@ async def test_a_deal_discord_refuses_is_recorded_and_dmed_rather_than_retried()
     [dm] = notifier.errors
     assert "refused" in dm.title
     assert "ZIPAIR" in dm.body
+
+
+async def test_deals_discord_refuses_in_one_poll_are_dmed_together() -> None:
+    notifier = FakeNotifier()
+    publisher = FakePublisher(refuse=["100", "tokyo-679"])
+    fetcher = _feeds(rfd=[RFD_DEAL, RFD_OLD], yvr=[YVR_DEAL, YVR_OLD])
+
+    await _job(fetcher, FakeSeen(BOTH_SEEDED), publisher).run(notifier)
+
+    [dm] = notifier.errors
+    assert dm.title == "Japan flight deals: Discord refused 2 deal(s), so they were skipped"
+    assert "ZIPAIR" in dm.body and "https://example.com/tokyo-679" in dm.body
+
+
+async def test_an_unexpected_error_reading_one_site_doesnt_stop_the_other() -> None:
+    publisher, notifier = FakePublisher(), FakeNotifier()
+    job = _job(
+        _feeds(rfd=ValueError("a bug"), yvr=[YVR_DEAL, YVR_OLD]), FakeSeen(BOTH_SEEDED), publisher
+    )
+
+    for _ in range(3):
+        await job.run(notifier)
+
+    assert publisher.posted == [YVR_DEAL]
+    [dm] = notifier.errors
+    assert dm.title == "Japan flight deals: the RedFlagDeals feed keeps failing"
+    assert "unexpected error" in dm.body and "a bug" in dm.body
+
+
+async def test_a_site_isnt_marked_read_until_its_new_deals_are_posted() -> None:
+    """Otherwise a long Discord outage could lose deals with no missed-deal DM."""
+    seen, clock = FakeSeen(BOTH_SEEDED), FakeClock(T0)
+    clock.advance(minutes=30)
+    fetcher = _feeds(rfd=[RFD_DEAL, RFD_OLD])
+    job = _job(fetcher, seen, FakePublisher(fail_on=["100"]), clock)
+
+    with pytest.raises(PublishInterruptedError):
+        await job.run(FakeNotifier())
+
+    assert seen.reads_by_site[DealSite.RFD].last_read_at == T0
+    # A site with nothing new to post is marked read either way.
+    assert seen.reads_by_site[DealSite.YVR_DEALS].last_read_at == clock.now
+
+
+async def test_posting_that_fails_partway_says_how_many_deals_went_out() -> None:
+    seen = FakeSeen(BOTH_SEEDED)
+    fetcher = _feeds(rfd=[RFD_DEAL, RFD_OLD], yvr=[YVR_DEAL, YVR_OLD])
+    job = _job(fetcher, seen, FakePublisher(fail_on=["100"]))
+
+    with pytest.raises(PublishInterruptedError, match="posted 1 of 2 new Japan flight deals"):
+        await job.run(FakeNotifier())
+
+    assert (DealSite.YVR_DEALS, "tokyo-679") in seen.seen
+    assert (DealSite.RFD, "100") not in seen.seen

@@ -3,8 +3,7 @@ from datetime import datetime
 
 import asyncpg
 
-from discordstuff.jobs.japan_flights.job import SiteReads
-from discordstuff.jobs.japan_flights.models import DealPost, DealSite
+from discordstuff.jobs.japan_flights.models import DealPost, DealSite, SiteReads
 
 
 class SeenPostRepository:
