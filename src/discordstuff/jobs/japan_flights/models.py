@@ -1,14 +1,24 @@
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
+from typing import Self
 
 
 class DealSite(Enum):
-    """A site whose Deal posts are watched for Japan flight deals. Its name, feed
-    and rules are in `sites.SITES`."""
+    """A site whose Deal posts are watched for Japan flight deals. Its feed and
+    rules are in `sites.SITE_PROFILES`."""
 
-    RFD = "rfd"
-    YVR_DEALS = "yvrdeals"
+    # The value is the site's key in the database; then its name to show.
+    RFD = ("rfd", "RedFlagDeals")
+    YVR_DEALS = ("yvrdeals", "YVR Deals")
+
+    display_name: str
+
+    def __new__(cls, key: str, display_name: str) -> Self:
+        member = object.__new__(cls)
+        member._value_ = key
+        member.display_name = display_name
+        return member
 
 
 @dataclass(frozen=True)
@@ -39,8 +49,8 @@ class PublishResult:
 
 @dataclass(frozen=True)
 class SiteReads:
-    """When a Deal site was first read (and its deals recorded silently), and
-    when it was last read."""
+    """When a Deal site was first read (and its Japan flight deals recorded
+    silently), and when it was last read."""
 
     seeded_at: datetime
     last_read_at: datetime

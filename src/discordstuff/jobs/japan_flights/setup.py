@@ -2,10 +2,9 @@
 job_registry only when `japan-flights` is an Enabled job, so with it off nothing
 here runs."""
 
-from datetime import UTC, datetime
-
 import asyncpg
 
+from discordstuff.clock import utc_now
 from discordstuff.config import Config
 from discordstuff.jobs.japan_flights.client import DealSiteClient
 from discordstuff.jobs.japan_flights.discord.commands import (
@@ -15,13 +14,9 @@ from discordstuff.jobs.japan_flights.discord.commands import (
 from discordstuff.jobs.japan_flights.discord.publisher import DiscordDealPublisher
 from discordstuff.jobs.japan_flights.job import JapanFlightsJob
 from discordstuff.notifications.discord.client import DiscordClient
-from discordstuff.repository.japan_flights.seen_posts import SeenPostRepository
+from discordstuff.repository.japan_flights.seen_deals import SeenDealRepository
 from discordstuff.repository.japan_flights.subscribers import JapanFlightSubscriberRepository
 from discordstuff.scheduler import ScheduledJob
-
-
-def utc_now() -> datetime:
-    return datetime.now(UTC)
 
 
 def build_japan_flights_job(
@@ -32,7 +27,7 @@ def build_japan_flights_job(
     japan_flight_subscribers = JapanFlightSubscriberRepository(pool)
     job = JapanFlightsJob(
         fetcher=DealSiteClient(clock=utc_now),
-        seen=SeenPostRepository(pool),
+        seen=SeenDealRepository(pool),
         publisher=DiscordDealPublisher(
             discord_client, config.discord_channel_id, japan_flight_subscribers
         ),

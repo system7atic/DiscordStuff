@@ -1,7 +1,7 @@
 import pytest
 
 from discordstuff.jobs.japan_flights.models import DealSite
-from discordstuff.jobs.japan_flights.sites import SITES, is_japan_flight_deal
+from discordstuff.jobs.japan_flights.sites import SITE_PROFILES, is_japan_flight_deal
 from tests.jobs.japan_flights.fixtures import post
 
 pytestmark = pytest.mark.unit
@@ -129,4 +129,4 @@ def test_a_one_way_only_yvr_deals_post_doesnt_match(title: str, summary: str) ->
 
 
 def test_every_site_has_rules() -> None:
-    assert set(SITES) == set(DealSite)
+    assert set(SITE_PROFILES) == set(DealSite)

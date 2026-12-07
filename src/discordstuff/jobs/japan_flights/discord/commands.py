@@ -8,7 +8,7 @@ from discord import app_commands
 
 from discordstuff.jobs.japan_flights.discord.messages import DealMessage, mentions
 from discordstuff.jobs.japan_flights.discord.samples import sample_deals
-from discordstuff.jobs.japan_flights.sites import SITES
+from discordstuff.jobs.japan_flights.models import DealSite
 
 
 class JapanFlightSubscriberStore(Protocol):
@@ -18,8 +18,7 @@ class JapanFlightSubscriberStore(Protocol):
 
 def _site_names() -> str:
     """Every Deal site's name: "RedFlagDeals or YVR Deals"."""
-    *others, last = [site.display_name for site in SITES.values()]
-    return f"{', '.join(others)} or {last}" if others else last
+    return " or ".join(site.display_name for site in DealSite)
 
 
 def register_japan_flights_commands(

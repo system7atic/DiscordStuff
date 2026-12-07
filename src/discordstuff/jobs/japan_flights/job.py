@@ -5,11 +5,15 @@ from datetime import UTC, datetime, timedelta
 from typing import NamedTuple, Protocol
 
 from discordstuff.errors import describe_exception
-from discordstuff.jobs.japan_flights.client import DealSiteError, RateLimitedError
+from discordstuff.jobs.japan_flights.client import (
+    DealSiteError,
+    RateLimitedError,
+    UnexpectedSiteError,
+)
 from discordstuff.jobs.japan_flights.health import SiteHealth
 from discordstuff.jobs.japan_flights.models import DealPost, DealSite, SiteReads
 from discordstuff.jobs.japan_flights.posting import DealPoster, DealPublisher
-from discordstuff.jobs.japan_flights.sites import SITES, is_japan_flight_deal
+from discordstuff.jobs.japan_flights.sites import SITE_PROFILES, is_japan_flight_deal
 from discordstuff.notifications.base import Notification, Notifier
 
 logger = logging.getLogger(__name__)
@@ -19,14 +23,14 @@ class DealPostFetcher(Protocol):
     async def fetch(self, site: DealSite) -> list[DealPost]: ...
 
 
-class SeenPostStore(Protocol):
+class SeenDealStore(Protocol):
     async def reads(self, site: DealSite) -> SiteReads | None:
         """None until the site has been seeded."""
         ...
 
     async def seed(self, site: DealSite, deals: Sequence[DealPost], read_at: datetime) -> None: ...
     async def mark_read(self, site: DealSite, read_at: datetime) -> None: ...
-    async def list_seen(self, site: DealSite) -> set[str]: ...
+    async def list_seen_deal_ids(self, site: DealSite) -> set[str]: ...
     async def record_seen(self, deals: Sequence[DealPost]) -> None: ...
 
 
@@ -67,7 +71,7 @@ class JapanFlightsJob:
     def __init__(
         self,
         fetcher: DealPostFetcher,
-        seen: SeenPostStore,
+        seen: SeenDealStore,
         publisher: DealPublisher,
         clock: Callable[[], datetime],
     ) -> None:
@@ -115,9 +119,8 @@ class JapanFlightsJob:
             try:
                 check = await self._check(site, notifier)
             except Exception as exc:
-                name = SITES[site].display_name
-                logger.exception("Couldn't check %s for Japan flight deals", name)
-                failure = failure or SiteCheckError(name, exc)
+                logger.exception("Couldn't check %s for Japan flight deals", site.display_name)
+                failure = failure or SiteCheckError(site.display_name, exc)
                 continue
             if check is not None:
                 checks = [*checks, check]
@@ -127,12 +130,12 @@ class JapanFlightsJob:
         """The site's Japan flight deals not posted yet. The first successful
         read of a site records its current deals silently, and nothing published
         before it is ever posted, so neither turning the job on nor widening
-        what counts as a deal can post deals that are already old."""
+        what counts as a Japan flight deal can post ones that are already old."""
         feed = await self._read(site, notifier)
         if feed is None:
             return None
         read_at = self._clock()
-        name = SITES[site].display_name
+        name = site.display_name
         reads = await self._seen.reads(site)
         if reads is None:
             await self._seen.seed(site, feed.deals, read_at)
@@ -141,7 +144,7 @@ class JapanFlightsJob:
             )
             return None
         await self._report_any_gap(site, feed.posts, reads.last_read_at, notifier)
-        seen = await self._seen.list_seen(site)
+        seen = await self._seen.list_seen_deal_ids(site)
         new_deals = tuple(
             deal
             for deal in feed.deals
@@ -160,7 +163,7 @@ class JapanFlightsJob:
         """The site's posts and the Japan flight deals among them, or None if it
         couldn't or mustn't be read now. Any failure reading it, even a bug,
         counts against the site's health rather than stopping the other site."""
-        name = SITES[site].display_name
+        name = site.display_name
         resume_at = self._resume_at.get(site)
         if resume_at is not None and self._clock() < resume_at:
             logger.info("Skipping %s, asked to wait until %s", name, resume_at)
@@ -180,10 +183,8 @@ class JapanFlightsJob:
         except DealSiteError as exc:
             await self._health.record_failure(site, exc, notifier)
             return None
-        except Exception as exc:
-            logger.exception("Unexpected error reading %s", name)
-            error = DealSiteError(f"unexpected error: {describe_exception(exc)}")
-            await self._health.record_failure(site, error, notifier)
+        except Exception as exc:  # noqa: BLE001 - logged with its traceback by SiteHealth
+            await self._health.record_failure(site, UnexpectedSiteError(exc), notifier)
             return None
         await self._health.record_success(site, notifier)
         return feed
@@ -206,23 +207,23 @@ class JapanFlightsJob:
         if self._gap_reported_for.get(site) == last_read_at:
             return
         self._gap_reported_for = {**self._gap_reported_for, site: last_read_at}
-        info = SITES[site]
-        name = info.display_name
+        name = site.display_name
         logger.warning(
-            "%s feed reaches back to %s, but was last read %s: deals may have been missed",
+            "%s feed reaches back to %s, but was last read %s: Japan flight deals may have "
+            "been missed",
             name,
             oldest,
             last_read_at,
         )
         await notifier.send_error(
             Notification(
-                title=f"Japan flight deals: {name} deals may have been missed",
+                title=f"Japan flight deals: some on {name} may have been missed",
                 body=(
                     f"The bot last read {name} at {_utc_text(last_read_at)}, but its feed "
                     f"now only reaches back to {_utc_text(oldest)}. A Japan flight deal "
                     "posted in between wasn't seen. Its Japan flight deals can be checked "
                     "by hand at the link."
                 ),
-                url=info.browse_url,
+                url=SITE_PROFILES[site].browse_url,
             )
         )

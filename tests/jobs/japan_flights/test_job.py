@@ -108,7 +108,7 @@ async def test_a_feed_that_no_longer_reaches_the_last_read_dms_that_deals_may_be
     await _job(fetcher, seen, FakePublisher(), clock).run(notifier)
 
     [dm] = notifier.errors
-    assert dm.title == "Japan flight deals: RedFlagDeals deals may have been missed"
+    assert dm.title == "Japan flight deals: some on RedFlagDeals may have been missed"
     assert "2026-12-06 12:00 UTC" in dm.body
     assert dm.url == "https://forums.redflagdeals.com/hot-deals-f9/?c=5159"
     assert seen.reads_by_site[DealSite.RFD].last_read_at == clock.now
@@ -244,7 +244,7 @@ async def test_deals_discord_refuses_in_one_poll_are_dmed_together() -> None:
     await _job(fetcher, FakeSeen(BOTH_SEEDED), publisher).run(notifier)
 
     [dm] = notifier.errors
-    assert dm.title == "Japan flight deals: Discord refused 2 deal(s), so they were skipped"
+    assert dm.title == "Japan flight deals: Discord refused 2 of them, so they were skipped"
     assert "ZIPAIR" in dm.body and "https://example.com/tokyo-679" in dm.body
 
 
@@ -301,7 +301,7 @@ async def test_a_gap_is_dmed_once_even_while_posting_keeps_failing() -> None:
             await job.run(notifier)
 
     [dm] = notifier.errors
-    assert dm.title == "Japan flight deals: RedFlagDeals deals may have been missed"
+    assert dm.title == "Japan flight deals: some on RedFlagDeals may have been missed"
 
 
 async def test_a_database_error_checking_one_site_doesnt_stop_the_other() -> None:
@@ -326,3 +326,14 @@ async def test_a_block_dm_only_names_tollbit_for_the_site_known_to_use_it() -> N
     assert "tollbit" in rfd_dm.body
     assert "tollbit" not in yvr_dm.body
     assert yvr_dm.title == "Japan flight deals: YVR Deals is blocking the bot"
+
+
+async def test_an_unexpected_error_is_logged_once_with_its_traceback(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    job = _job(_feeds(rfd=ValueError("a bug")), FakeSeen(BOTH_SEEDED), FakePublisher())
+
+    await job.run(FakeNotifier())
+
+    [record] = [r for r in caplog.records if "a bug" in r.getMessage() or r.exc_info]
+    assert record.exc_info is not None and isinstance(record.exc_info[1], ValueError)

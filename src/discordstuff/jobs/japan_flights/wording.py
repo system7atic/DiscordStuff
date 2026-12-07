@@ -78,8 +78,9 @@ FLYING = re.compile(
 # beside a price ("Fly Vancouver to Tokyo from $699").
 _WEAK_FLYING = re.compile(r"\b(fly|flying)\b", re.IGNORECASE)
 _PRICE = re.compile(r"\$\s?\d")
-# Japan trips that aren't flights. A title naming one is only about flying if it
-# also says flight or airfare ("flight + hotel"), not just "fly from Vancouver".
+# Things to buy for Japan that aren't flights. A title naming one is only about
+# flying if it also says flight or airfare ("flight + hotel"), not just "fly
+# from Vancouver".
 _NOT_A_FLIGHT = re.compile(
     r"\b(hotels?|resorts?|ryokan|e-?sims?|sim cards?|jr pass|rail pass(es)?|cruises?|tours?|"
     r"ramen)\b",
@@ -120,7 +121,7 @@ def is_about_flying(title: str) -> bool:
 
 
 def is_one_way_only(text: str) -> bool:
-    """Says one way somewhere, without giving a round-trip fare anywhere."""
+    """Says one way somewhere, without giving a round-trip price anywhere."""
     return bool(_ONE_WAY.search(text)) and not _ROUND_TRIP.search(text)
 
 

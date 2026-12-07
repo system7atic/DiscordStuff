@@ -82,16 +82,7 @@ class DiscordNotifier:
     async def send_bookable_movies(
         self, theatre_movies: dict[WatchedTheatre, list[MovieBookingInfo]]
     ) -> None:
-        await self._discord.wait_until_ready()
-        client = self._discord.client
-        channel = client.get_channel(self._channel_id) or await client.fetch_channel(
-            self._channel_id
-        )
-        if not isinstance(channel, discord.abc.Messageable):
-            raise TypeError(
-                f"Discord channel {self._channel_id} is a {type(channel).__name__}, which can't "
-                "receive messages - configure a text channel ID instead."
-            )
+        channel = await self._discord.messageable_channel(self._channel_id)
         subscribers_by_theatre = await self._subscribers.list_all_grouped_by_theatre()
         batches = build_batches(theatre_movies, subscribers_by_theatre)
         batched = {section.theatre for batch in batches for section in batch.sections}

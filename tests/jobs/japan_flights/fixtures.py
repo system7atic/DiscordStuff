@@ -132,7 +132,7 @@ class FakeSeen:
         seeded_at = self.reads_by_site[site].seeded_at
         self.reads_by_site[site] = SiteReads(seeded_at, read_at)
 
-    async def list_seen(self, site: DealSite) -> set[str]:
+    async def list_seen_deal_ids(self, site: DealSite) -> set[str]:
         return {post_id for seen_site, post_id in self.seen if seen_site is site}
 
     async def record_seen(self, deals: Sequence[DealPost]) -> None:

@@ -8,7 +8,7 @@ import httpx
 from discordstuff.errors import describe_exception
 from discordstuff.jobs.japan_flights.feeds import FeedParseError, parse_feed
 from discordstuff.jobs.japan_flights.models import DealPost, DealSite
-from discordstuff.jobs.japan_flights.sites import SITES
+from discordstuff.jobs.japan_flights.sites import SITE_PROFILES
 
 # Honest about who's asking, without naming any person behind the bot. Both
 # sites' robots.txt allow it; RFD turns away AI agents by name.
@@ -27,6 +27,16 @@ MAX_RETRY_AFTER_SECONDS = 6 * 3600
 
 class DealSiteError(Exception):
     """Any failure fetching or reading a Deal site's feed."""
+
+
+class UnexpectedSiteError(DealSiteError):
+    """Anything else that went wrong reading or judging a site's feed, most
+    likely a bug. Counted against the site like any failure, and logged with
+    its traceback."""
+
+    def __init__(self, cause: Exception) -> None:
+        super().__init__(f"unexpected error: {describe_exception(cause)}")
+        self.__cause__ = cause
 
 
 class SiteBlockedError(DealSiteError):
@@ -57,7 +67,7 @@ class DealSiteClient:
         """Raises DealSiteError (or a subclass) for every expected failure.
         Redirects aren't followed, so a site sending the bot elsewhere is seen
         as a failure rather than fetched."""
-        feed_url = SITES[site].feed_url
+        feed_url = SITE_PROFILES[site].feed_url
         try:
             async with httpx.AsyncClient(
                 headers={"User-Agent": USER_AGENT},

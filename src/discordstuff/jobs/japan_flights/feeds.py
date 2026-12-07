@@ -5,13 +5,19 @@ site has likely changed its format, and the feed counts as unreadable."""
 import html
 import logging
 import re
-import xml.etree.ElementTree as ET
 from collections.abc import Iterator
 from datetime import datetime
 
-from discordstuff.jobs.japan_flights.atom import ATOM, BadEntryError, entry_text
+from discordstuff.jobs.japan_flights.atom import (
+    ATOM,
+    BadEntryError,
+    Element,
+    ParseError,
+    entry_text,
+    parse_document,
+)
 from discordstuff.jobs.japan_flights.models import DealPost, DealSite
-from discordstuff.jobs.japan_flights.sites import SITES
+from discordstuff.jobs.japan_flights.sites import SITE_PROFILES
 
 logger = logging.getLogger(__name__)
 
@@ -32,8 +38,8 @@ def parse_feed(site: DealSite, body: bytes) -> list[DealPost]:
     """The feed's posts in feed order (newest first), each post once: YVR Deals
     sometimes lists the same post twice."""
     try:
-        root = ET.fromstring(body)
-    except ET.ParseError as exc:
+        root = parse_document(body)
+    except ParseError as exc:
         raise FeedParseError(str(exc)) from exc
     if root.tag != f"{ATOM}feed":
         raise FeedParseError(f"expected an Atom feed, got <{root.tag}>")
@@ -47,20 +53,20 @@ def parse_feed(site: DealSite, body: bytes) -> list[DealPost]:
     return list(first_by_id.values())
 
 
-def _readable_posts(site: DealSite, entries: list[ET.Element]) -> Iterator[DealPost]:
+def _readable_posts(site: DealSite, entries: list[Element]) -> Iterator[DealPost]:
     for entry in entries:
         try:
             yield _parse_entry(site, entry)
         except BadEntryError as exc:
             logger.warning(
                 "Skipping malformed %s feed entry %s: %s",
-                SITES[site].display_name,
+                site.display_name,
                 _describe_entry(entry),
                 exc,
             )
 
 
-def _describe_entry(entry: ET.Element) -> str:
+def _describe_entry(entry: Element) -> str:
     """Whatever identifies an entry in a log line, even one too broken to read."""
     link = entry.find(f"{ATOM}link")
     for label in (
@@ -73,13 +79,13 @@ def _describe_entry(entry: ET.Element) -> str:
     return "(no ID, link or title)"
 
 
-def _parse_entry(site: DealSite, entry: ET.Element) -> DealPost:
-    post_id, url = SITES[site].identify(entry)
+def _parse_entry(site: DealSite, entry: Element) -> DealPost:
+    identity = SITE_PROFILES[site].identify(entry)
     return DealPost(
         site=site,
-        post_id=post_id,
+        post_id=identity.post_id,
         title=_plain_text(entry_text(entry, "title")),
-        url=url,
+        url=identity.url,
         published_at=_published_at(entry),
         summary=_plain_text(entry.findtext(f"{ATOM}content") or "")[:MAX_KEPT_SUMMARY_LENGTH],
         tags=frozenset(
@@ -90,7 +96,7 @@ def _parse_entry(site: DealSite, entry: ET.Element) -> DealPost:
     )
 
 
-def _published_at(entry: ET.Element) -> datetime:
+def _published_at(entry: Element) -> datetime:
     raw = entry.findtext(f"{ATOM}published") or entry.findtext(f"{ATOM}updated") or ""
     try:
         published_at = datetime.fromisoformat(raw.strip())

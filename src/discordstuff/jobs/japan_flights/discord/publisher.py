@@ -58,19 +58,7 @@ class DiscordDealPublisher:
             yield result
 
     async def _channel(self) -> discord.abc.Messageable:
-        # Repeats the other Jobs' lookup rather than sharing it, so this Job
-        # never depends on their code.
-        await self._discord.wait_until_ready()
-        client = self._discord.client
-        channel = client.get_channel(self._channel_id) or await client.fetch_channel(
-            self._channel_id
-        )
-        if not isinstance(channel, discord.abc.Messageable):
-            raise TypeError(
-                f"Discord channel {self._channel_id} is a {type(channel).__name__}, which can't "
-                "receive messages - configure a text channel ID instead."
-            )
-        return channel
+        return await self._discord.messageable_channel(self._channel_id)
 
 
 async def post_deals(

@@ -85,7 +85,9 @@ async def _report_refused(refused: Sequence[PublishResult], notifier: Notifier) 
     logger.error("Discord refused Japan flight deals, skipped them:\n%s", "\n".join(lines))
     await notifier.send_error(
         Notification(
-            title=f"Japan flight deals: Discord refused {len(lines)} deal(s), so they were skipped",
+            title=(
+                f"Japan flight deals: Discord refused {len(lines)} of them, so they were skipped"
+            ),
             body="\n".join(lines),
         )
     )

@@ -6,7 +6,7 @@ import asyncpg
 from discordstuff.jobs.japan_flights.models import DealPost, DealSite, SiteReads
 
 
-class SeenPostRepository:
+class SeenDealRepository:
     """When each Deal site was seeded and last read, and which Japan flight
     deals have already been posted (or recorded silently while seeding)."""
 
@@ -42,7 +42,7 @@ class SeenPostRepository:
                 read_at,
             )
 
-    async def list_seen(self, site: DealSite) -> set[str]:
+    async def list_seen_deal_ids(self, site: DealSite) -> set[str]:
         async with self._pool.acquire() as conn:
             rows = await conn.fetch(
                 "SELECT post_id FROM japan_flight_seen_posts WHERE site = $1", site.value

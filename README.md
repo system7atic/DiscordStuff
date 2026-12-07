@@ -10,11 +10,13 @@ See `CONTEXT.md` for the glossary (Notifier, Job, Theatre, Bookable, etc.).
 src/discordstuff/
 ├── config.py            # env-driven, immutable Config
 ├── main.py               # entrypoint: wires everything together
+├── job_registry.py       # every Job's builder, keyed by its name; checks ENABLED_JOBS
+├── clock.py              # the real clock, for Jobs that take one
 ├── scheduler.py          # generic JobScheduler — one loop per enabled job, each on its own interval
 ├── notifications/
 │   ├── base.py           # Notifier protocol (the "black box")
 │   └── discord/
-│       ├── client.py     # barebones discord.Client + command tree wrapper
+│       ├── client.py     # barebones discord.Client + command tree wrapper, channel lookup
 │       ├── builder.py    # builds a client and registers commands onto it
 │       ├── commands.py   # slash command definitions
 │       ├── constants.py  # fabricated sample data for /test-bookable-movies
@@ -33,10 +35,10 @@ src/discordstuff/
 │   │   ├── setup.py           # builds the job and registers its commands
 │   │   └── discord/           # its own cards, publisher and slash commands
 │   └── japan_flights/    # third Job: Vancouver to Japan flight deals on RFD and YVR Deals
-│       ├── client.py, feeds.py # Atom feed fetching and parsing (+ atom.py)
-│       ├── sites/              # each Deal site's rules: post IDs, what's a Japan flight deal
+│       ├── client.py, feeds.py # Atom feed fetching and parsing (+ atom.py, the only ElementTree user)
+│       ├── sites/              # SITE_PROFILES: each Deal site's feed and rules
 │       ├── wording.py          # the wording those rules look for
-│       ├── job.py              # polling, seeding, posting (+ health.py)
+│       ├── job.py              # polling and seeding (+ health.py, posting.py)
 │       ├── setup.py            # builds the job and registers its commands
 │       └── discord/            # its own cards, publisher and slash commands
 ├── repository/
@@ -44,13 +46,13 @@ src/discordstuff/
 │   │   ├── bookable_movie_subscribers.py # bookable_movie_subscribers persistence
 │   │   └── notified_movies.py            # notified_movies persistence
 │   ├── letterboxd/       # followed members, seen entries, Letterboxd subscribers
-│   └── japan_flights/    # seeded sites, seen deal posts, Japan flight subscribers
+│   └── japan_flights/    # seeded sites, seen Japan flight deals, Japan flight subscribers
 └── db/
     ├── connection.py      # asyncpg pool + migration runner
     └── migrations/
 ```
 
-Adding a new Job means adding a new package under `jobs/` and registering it in `main.py`. It only needs to accept a `Notifier` in `run()`. The Letterboxd job shows the pattern for a Job with its own Discord messages and commands: they live in its own package, built on the generic `DiscordClient`, so it never depends on another Job's code.
+Adding a new Job means adding a new package under `jobs/` and adding its builder to `JOB_BUILDERS` in `job_registry.py`, under the Job's `name`. It only needs to accept a `Notifier` in `run()`. The Letterboxd job shows the pattern for a Job with its own Discord messages and commands: they live in its own package, built on the generic `DiscordClient`, so it never depends on another Job's code.
 
 ## Running
 
@@ -125,10 +127,10 @@ Posts new round-trip flight deals from Vancouver to Japan from two sites, every 
 
 Both are read with an honest User-Agent, which both sites' robots.txt allow. Redirects aren't followed, and nothing is done to get around a site refusing the bot.
 
-- `/subscribe-japan-flights` and `/unsubscribe-japan-flights` opt in or out of being @mentioned on every deal. Deals are posted whether or not anyone's subscribed. The mentions go on the first message Discord accepts.
-- `/test-japan-flights` (dev only) previews the card layout with sample deals.
+- `/subscribe-japan-flights` and `/unsubscribe-japan-flights` opt in or out of being @mentioned on every Japan flight deal. They're posted whether or not anyone's subscribed. The mentions go on the first message Discord accepts.
+- `/test-japan-flights` (dev only) previews the card layout with sample Japan flight deals.
 
-Turning the job on doesn't post what's already there: the first time it reads each site, it records that site's current deals silently, and nothing published before that read is ever posted. So neither a fresh start nor a change to what counts as a deal can post old deals.
+Turning the job on doesn't post what's already there: the first time it reads each site, it records that site's current Japan flight deals silently, and nothing published before that read is ever posted. So neither a fresh start nor a change to what counts as a Japan flight deal can post old ones.
 
 Failures are DMed to `ALERT_LIST`, and one site failing never stops the other:
 
@@ -138,9 +140,9 @@ Failures are DMed to `ALERT_LIST`, and one site failing never stops the other:
 - Either way, there's a follow-up DM when the site works again.
 - A 429 skips that site until its Retry-After (seconds or a date) has passed: 30 minutes if it gives none or one that can't be read, 6 hours at most. No DM until the 3rd in a row.
 - If a site's feed no longer reaches back to the last time it was read (the bot was off, or the site failed, for longer than the feed covers), deals may have been missed. That's DMed once, with a link to browse the site's Japan flight deals by hand.
-- Deals Discord refuses outright are skipped rather than retried forever, with one DM listing them all.
-- If posting fails any other way (Discord or the database is down), the failure DM says how many deals went out first, and the rest retry next poll. A site isn't marked read until its deals are posted, so if the failure lasts longer than its feed reaches back, the missed-deal DM still goes out.
-- If the database fails while checking one site, the other site is still checked and its deals posted, and the failure is DMed afterwards.
+- Japan flight deals Discord refuses outright are skipped rather than retried forever, with one DM listing them all.
+- If posting fails any other way (Discord or the database is down), the failure DM says how many Japan flight deals went out first, and the rest retry next poll. A site isn't marked read until its Japan flight deals are posted, so if the failure lasts longer than its feed reaches back, the missed-deal DM still goes out.
+- If the database fails while checking one site, the other site is still checked and its Japan flight deals posted, and the failure is DMed afterwards.
 
 ## Development
 
