@@ -2,7 +2,7 @@ import os
 from dataclasses import dataclass
 
 DEFAULT_LETTERBOXD_INTERVAL_SECONDS = 1800
-# RFD's feed holds about 8 hours of new threads, so this leaves a wide margin.
+# RFD's feed holds about 8 hours of new posts, so this leaves a wide margin.
 DEFAULT_JAPAN_FLIGHTS_INTERVAL_SECONDS = 1800
 
 
@@ -73,6 +73,7 @@ def _parse_int(name: str, raw: str) -> int:
 
 
 def _parse_enabled_jobs(raw: str) -> frozenset[str]:
+    """Names only: main checks them against the Jobs it knows."""
     return frozenset(name.strip() for name in raw.split(",") if name.strip())
 
 

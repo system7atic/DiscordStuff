@@ -3,38 +3,55 @@ from datetime import datetime
 from enum import Enum
 
 
+@dataclass(frozen=True)
+class SiteDetails:
+    display_name: str
+    # Its public Atom feed, the only page the job reads.
+    feed_url: str
+    # Where a person can look for Japan flight deals the feed no longer holds.
+    browse_url: str
+
+
 class DealSite(Enum):
-    """A site whose deal posts are watched, each read through its public Atom
-    feed."""
+    """A site whose Deal posts are watched for Japan flight deals."""
 
     RFD = "rfd"
     YVR_DEALS = "yvrdeals"
 
     @property
-    def display_name(self) -> str:
-        return _DISPLAY_NAMES[self]
+    def details(self) -> SiteDetails:
+        return _SITE_DETAILS[self]
 
     @property
-    def feed_url(self) -> str:
-        return _FEED_URLS[self]
+    def display_name(self) -> str:
+        return self.details.display_name
 
 
-_DISPLAY_NAMES = {DealSite.RFD: "RedFlagDeals", DealSite.YVR_DEALS: "YVR Deals"}
-_FEED_URLS = {
-    # New threads in RFD's Hot Deals forum, where flight deals are posted: the
-    # latest 15, about 8 hours' worth.
-    DealSite.RFD: "https://forums.redflagdeals.com/feed/forum/9",
-    # YVR Deals' latest posts, each tagged with its origin and destinations.
-    DealSite.YVR_DEALS: "https://yvrdeals.com/atom/1",
+_SITE_DETAILS = {
+    DealSite.RFD: SiteDetails(
+        display_name="RedFlagDeals",
+        # New posts in RFD's Hot Deals forum, where flight deals are posted:
+        # the latest 15, about 8 hours' worth.
+        feed_url="https://forums.redflagdeals.com/feed/forum/9",
+        # Hot Deals filtered to the Travel > Flights category.
+        browse_url="https://forums.redflagdeals.com/hot-deals-f9/?c=5159",
+    ),
+    DealSite.YVR_DEALS: SiteDetails(
+        display_name="YVR Deals",
+        # YVR Deals' latest 5 posts, each tagged with its origin and destinations.
+        feed_url="https://yvrdeals.com/atom/1",
+        browse_url="https://yvrdeals.com/tag/japan",
+    ),
 }
 
 
 @dataclass(frozen=True)
 class DealPost:
-    """One post on a Deal site: an RFD thread or a YVR Deals article."""
+    """One post on a Deal site: a post in RFD's Hot Deals forum or a YVR Deals
+    article."""
 
     site: DealSite
-    # Stable per site: RFD's thread ID, or YVR Deals' entry ID.
+    # Stable per site: the ID RFD gives the post's thread, or YVR Deals' entry ID.
     post_id: str
     title: str
     url: str

@@ -1,45 +1,70 @@
-from dataclasses import replace
-
 import pytest
 
-from discordstuff.jobs.japan_flights.matching import is_japan_flight_deal
 from discordstuff.jobs.japan_flights.models import DealSite
-from tests.jobs.japan_flights.fixtures import deal
+from discordstuff.jobs.japan_flights.sites import SITE_RULES, is_japan_flight_deal
+from tests.jobs.japan_flights.fixtures import post
+
+pytestmark = pytest.mark.unit
+
+RFD_DEALS = {
+    # Real RFD titles of Japan flight deals.
+    "zipair-tokyo": ("[ZIPAIR] Vancouver to Tokyo Japan Direct $712 Return FEB and MAR 2026", ""),
+    "shared-origin": ("[Air Canada] Vancouver/Toronto to Tokyo - $788-$954 round trip", ""),
+    "origin-code": ("[WestJet] Vancouver (YVR)/Calgary (YYC) to Tokyo or Seoul - round trip", ""),
+    "osaka": ("[Air Canada] Vancouver to Osaka / Kyoto, Japan - $917 CAD roundtrip", ""),
+    "zip-air-spaced": ("[https://www.zipair.net/en] Zip Air released Vancouver-Tokyo return", ""),
+    # Other wordings that should match.
+    "uppercase-code": ("[Air Canada] YVR-KIX nonstop $917 return", ""),
+    "lowercase-route": ("[Air Canada] yvr-nrt $850 return", ""),
+    "smaller-city": ("[Air Canada] Vancouver to Hiroshima $990 roundtrip", ""),
+    "western-canada": ("[WestJet] Western Canada to Japan sale - flights from $800", ""),
+    "bc": ("[Flair] B.C. to Tokyo flights $699 return", ""),
+    "no-origin-in-title": ("[ZIPAIR] Tokyo flights $699 return", "Flights from Vancouver only."),
+    "asia-sale": ("[Air Canada] Vancouver to Asia sale - return fares", "Tokyo from $799."),
+    "from-vancouver": ("[JAL] Tokyo and Osaka flights from Vancouver $900", ""),
+    "one-way-and-return": ("[ZIPAIR] Vancouver to Tokyo $400 one-way, $750 return", ""),
+}
+RFD_NON_DEALS = {
+    "other-origin": ("[Air Canada] Calgary to Tokyo, Osaka - $684 to $718 roundtrip", ""),
+    "other-origin-vancouver-in-text": (
+        "[Air Canada] Calgary to Tokyo $684 return",
+        "Also $720 from Vancouver.",
+    ),
+    "toronto-not-from-vancouver": (
+        "[Air Canada] Toronto to Tokyo $800 return",
+        "Not available from Vancouver.",
+    ),
+    "victoria-only": ("[WestJet] Victoria (YYJ) to Tokyo $850 return", ""),
+    "negated-departure": ("[ZIPAIR] Tokyo flights $699 return", "Sadly not from Vancouver."),
+    "japan-only-on-the-way": (
+        "[Philippine Airlines] Vancouver to Manila $900 return",
+        "Connects via Tokyo.",
+    ),
+    "to-calgary": ("[WestJet] Tokyo to Calgary return $700", "Also Vancouver."),
+    "esim": ("[chillaxsim.com] eSIM Japan : 3GB 7 Days for C$1.43", "Used it in Vancouver"),
+    "ramen": ("[Ramen Danbo] Vancouver Japan-style ramen 2 for 1", ""),
+    "japanese-is-not-japan": ("[Save On Foods] Japanese snacks 30% off", "Vancouver stores"),
+    "vancouver-no-japan": ("[Air Canada] Vancouver to Seoul $700 return", ""),
+    "lowercase-code-isnt-an-airport": ("[Walmart] Flights of oka tea, Vancouver", ""),
+    "one-way-only": ("[ZIPAIR] Vancouver to Tokyo $380 one way", ""),
+    "one-way-in-text": ("[ZIPAIR] Vancouver to Tokyo $380", "Fares are one-way."),
+    "wrong-direction": ("[ZIPAIR] Tokyo to Vancouver $450 return", ""),
+    "japan-airlines-elsewhere": ("Japan Airlines Vancouver to Seoul fare sale", ""),
+}
 
 
-@pytest.mark.parametrize(
-    ("title", "summary", "expected"),
-    [
-        ("[ZIPAIR] Vancouver to Tokyo Japan Direct $712 Return FEB and MAR 2026", "", True),
-        ("[Air Canada] Vancouver/Toronto to Tokyo - $788-$954 round trip", "", True),
-        ("[WestJet] Vancouver (YVR)/Calgary (YYC) to Tokyo or Seoul - $755", "", True),
-        ("[Air Canada] YVR to Osaka / Kyoto - $917 CAD roundtrip", "", True),
-        ("[Air Canada] YVR-KIX nonstop $917 return", "", True),
-        ("[Air Canada] Calgary to Tokyo, Osaka - $684", "Also $720 from Vancouver.", True),
-        ("[Air Canada] Calgary to Tokyo, Osaka - $684 to $718 roundtrip", "", False),
-        ("[chillaxsim.com] eSIM Japan : 3GB 7 Days for C$1.43", "", False),
-        ("[Save On Foods] Japanese snacks 30% off", "Vancouver stores only", False),
-        ("[Amazon.ca] Vancouver Canucks jersey $60", "", False),
-        ("[Walmart] Pokemon cards from oka store, Vancouver", "", False),
-    ],
-    ids=[
-        "zipair-tokyo",
-        "shared-origin",
-        "origin-code",
-        "osaka",
-        "airport-code",
-        "vancouver-in-summary",
-        "other-origin-only",
-        "japan-no-vancouver",
-        "japanese-is-not-japan",
-        "vancouver-no-japan",
-        "lowercase-code-isnt-an-airport",
-    ],
-)
-def test_an_rfd_thread_needs_japan_in_its_title_and_vancouver_anywhere(title, summary, expected):
-    post = replace(deal(DealSite.RFD, "1", title=title, tags=frozenset()), summary=summary)
+@pytest.mark.parametrize(("title", "summary"), RFD_DEALS.values(), ids=RFD_DEALS.keys())
+def test_an_rfd_round_trip_flight_from_vancouver_to_japan_matches(title: str, summary: str) -> None:
+    deal = post(DealSite.RFD, "1", title=title, summary=summary, tags=frozenset())
 
-    assert is_japan_flight_deal(post) is expected
+    assert is_japan_flight_deal(deal)
+
+
+@pytest.mark.parametrize(("title", "summary"), RFD_NON_DEALS.values(), ids=RFD_NON_DEALS.keys())
+def test_any_other_rfd_post_doesnt_match(title: str, summary: str) -> None:
+    other = post(DealSite.RFD, "1", title=title, summary=summary, tags=frozenset())
+
+    assert not is_japan_flight_deal(other)
 
 
 @pytest.mark.parametrize(
@@ -53,8 +78,28 @@ def test_an_rfd_thread_needs_japan_in_its_title_and_vancouver_anywhere(title, su
     ],
     ids=["vancouver-tokyo", "yvr-only", "victoria", "seattle", "not-japan"],
 )
-def test_a_yvr_deals_post_is_matched_on_its_tags(tags, expected):
+def test_a_yvr_deals_post_is_matched_on_its_tags(tags: set[str], expected: bool) -> None:
     # Its title would match RFD's rules either way, so only the tags decide.
-    post = deal(DealSite.YVR_DEALS, "1", title="Vancouver to Tokyo, Japan", tags=frozenset(tags))
+    deal = post(
+        DealSite.YVR_DEALS,
+        "1",
+        title="Vancouver to Tokyo, Japan - $679 roundtrip",
+        tags=frozenset(tags),
+    )
 
-    assert is_japan_flight_deal(post) is expected
+    assert is_japan_flight_deal(deal) is expected
+
+
+@pytest.mark.parametrize(
+    ("title", "summary"),
+    [("Vancouver to Tokyo - $380 one-way", ""), ("Vancouver to Tokyo - $380", "One way only.")],
+    ids=["in-title", "in-text"],
+)
+def test_a_one_way_only_yvr_deals_post_doesnt_match(title: str, summary: str) -> None:
+    deal = post(DealSite.YVR_DEALS, "1", title=title, summary=summary)
+
+    assert not is_japan_flight_deal(deal)
+
+
+def test_every_site_has_rules() -> None:
+    assert set(SITE_RULES) == set(DealSite)

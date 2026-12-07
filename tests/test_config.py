@@ -135,3 +135,10 @@ def test_from_env_names_admin_list_when_a_user_id_is_malformed(monkeypatch):
 
     with pytest.raises(ValueError, match="ADMIN_LIST"):
         Config.from_env()
+
+
+def test_from_env_reads_enabled_jobs_as_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    _set_required_env(monkeypatch)
+    monkeypatch.setenv("ENABLED_JOBS", "cineplex, letterboxd,,japan-flights")
+
+    assert Config.from_env().enabled_jobs == {"cineplex", "letterboxd", "japan-flights"}

@@ -5,7 +5,7 @@ class JapanFlightSubscriberRepository:
     """Discord users opted in to being @mentioned about Japan flight deals.
     Separate from every other Job's subscribers."""
 
-    def __init__(self, pool: asyncpg.Pool):
+    def __init__(self, pool: asyncpg.Pool) -> None:
         self._pool = pool
 
     async def add(self, user_id: int) -> None:

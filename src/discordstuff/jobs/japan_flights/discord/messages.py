@@ -1,5 +1,6 @@
-"""Discord messages for Japan flight deals: one embed per deal, with the
-subscribers' mentions above them. Shares no code with other Jobs' messages."""
+"""Discord messages for Japan flight deals: one embed per deal, with the Japan
+flight subscribers' mentions above them. Shares no code with other Jobs'
+messages."""
 
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -16,7 +17,7 @@ MAX_EMBEDS_PER_MESSAGE = 10
 MAX_TITLE_LENGTH = 256
 # Enough to show the price and dates RFD posts lead with, short enough that a
 # few deals still fit on screen.
-MAX_SUMMARY_LENGTH = 300
+MAX_SHOWN_SUMMARY_LENGTH = 300
 
 
 @dataclass(frozen=True)
@@ -28,7 +29,7 @@ class DealMessage:
         return {
             "content": self.content,
             "embeds": [deal_embed(deal) for deal in self.deals],
-            # Only the subscribers' own mentions ping, whatever a post says.
+            # Only the Japan flight subscribers' mentions ping, whatever a post says.
             "allowed_mentions": discord.AllowedMentions(
                 everyone=False, roles=False, users=True, replied_user=False
             ),
@@ -43,7 +44,7 @@ def deal_embed(deal: DealPost) -> discord.Embed:
     embed = discord.Embed(
         title=_shorten(discord.utils.escape_markdown(deal.title), MAX_TITLE_LENGTH),
         url=deal.url,
-        description=_shorten(discord.utils.escape_markdown(deal.summary), MAX_SUMMARY_LENGTH)
+        description=_shorten(discord.utils.escape_markdown(deal.summary), MAX_SHOWN_SUMMARY_LENGTH)
         or None,
         colour=EMBED_COLOUR,
         timestamp=deal.published_at,
@@ -56,14 +57,9 @@ def mentions(subscriber_ids: Sequence[int]) -> str | None:
     return " ".join(f"<@{user_id}>" for user_id in subscriber_ids) or None
 
 
-def build_deal_messages(
-    deals: Sequence[DealPost], subscriber_ids: Sequence[int]
-) -> list[DealMessage]:
-    """Up to 10 deals a message. The mentions go on the first message only, so
-    nobody is pinged twice for one run."""
-    content = mentions(subscriber_ids)
-    messages: list[DealMessage] = []
-    for start in range(0, len(deals), MAX_EMBEDS_PER_MESSAGE):
-        chunk = tuple(deals[start : start + MAX_EMBEDS_PER_MESSAGE])
-        messages.append(DealMessage(chunk, content if start == 0 else None))
-    return messages
+def chunk_deals(deals: Sequence[DealPost]) -> list[tuple[DealPost, ...]]:
+    """The deals in groups small enough for one message each."""
+    return [
+        tuple(deals[start : start + MAX_EMBEDS_PER_MESSAGE])
+        for start in range(0, len(deals), MAX_EMBEDS_PER_MESSAGE)
+    ]

@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator, Sequence
 from datetime import UTC, datetime, timedelta
 from xml.sax.saxutils import escape
 
-from discordstuff.jobs.japan_flights.job import PublishResult
+from discordstuff.jobs.japan_flights.job import PublishResult, SiteReads
 from discordstuff.jobs.japan_flights.models import DealPost, DealSite
 from discordstuff.notifications.base import Notification
 
@@ -58,32 +58,48 @@ def yvr_entry(
     )
 
 
-def deal(
+def post(
     site: DealSite,
     post_id: str,
     *,
-    title: str = "Vancouver to Tokyo, Japan - $679 roundtrip",
+    title: str = "[ZIPAIR] Vancouver to Tokyo, Japan - $679 roundtrip",
+    summary: str = "",
     tags: frozenset[str] = frozenset({"vancouver", "japan"}),
     minutes: int = 0,
 ) -> DealPost:
+    """A Deal post published `minutes` after T0, a Japan flight deal on either
+    site unless the title or tags say otherwise."""
     return DealPost(
         site=site,
         post_id=post_id,
         title=title,
         url=f"https://example.com/{post_id}",
         published_at=T0 + timedelta(minutes=minutes),
-        summary="",
+        summary=summary,
         tags=tags,
     )
 
 
-class FakeSource:
-    """Each site's posts, or an exception to raise."""
+class FakeClock:
+    def __init__(self, now: datetime = T0) -> None:
+        self.now = now
 
-    def __init__(self, feeds: dict[DealSite, list[DealPost] | Exception]):
+    def __call__(self) -> datetime:
+        return self.now
+
+    def advance(self, minutes: float) -> None:
+        self.now += timedelta(minutes=minutes)
+
+
+class FakeFetcher:
+    """Each site's posts, or an exception to raise. Counts requests per site."""
+
+    def __init__(self, feeds: dict[DealSite, list[DealPost] | Exception]) -> None:
         self.feeds = dict(feeds)
+        self.requests: list[DealSite] = []
 
     async def fetch(self, site: DealSite) -> list[DealPost]:
+        self.requests.append(site)
         result = self.feeds.get(site, [])
         if isinstance(result, Exception):
             raise result
@@ -91,38 +107,44 @@ class FakeSource:
 
 
 class FakeSeen:
-    def __init__(self, seeded: Sequence[DealSite] = ()):
-        self.seeded = set(seeded)
+    """Sites in `seeded` start out seeded and last read at `read_at`."""
+
+    def __init__(self, seeded: Sequence[DealSite] = (), read_at: datetime = T0) -> None:
+        self.reads_by_site = {site: SiteReads(read_at, read_at) for site in seeded}
         self.seen: set[tuple[DealSite, str]] = set()
 
-    async def is_seeded(self, site: DealSite) -> bool:
-        return site in self.seeded
+    async def reads(self, site: DealSite) -> SiteReads | None:
+        return self.reads_by_site.get(site)
 
-    async def seed(self, site: DealSite, posts: Sequence[DealPost]) -> None:
-        self.seeded.add(site)
-        await self.record_seen(posts)
+    async def seed(self, site: DealSite, deals: Sequence[DealPost], read_at: datetime) -> None:
+        self.reads_by_site[site] = SiteReads(read_at, read_at)
+        await self.record_seen(deals)
+
+    async def mark_read(self, site: DealSite, read_at: datetime) -> None:
+        seeded_at = self.reads_by_site[site].seeded_at
+        self.reads_by_site[site] = SiteReads(seeded_at, read_at)
 
     async def list_seen(self, site: DealSite) -> set[str]:
         return {post_id for seen_site, post_id in self.seen if seen_site is site}
 
-    async def record_seen(self, posts: Sequence[DealPost]) -> None:
-        self.seen.update((post.site, post.post_id) for post in posts)
+    async def record_seen(self, deals: Sequence[DealPost]) -> None:
+        self.seen.update((deal.site, deal.post_id) for deal in deals)
 
 
 class FakePublisher:
     """Posts each deal in its own message, refusing the IDs in `refuse`."""
 
-    def __init__(self, refuse: Sequence[str] = ()):
+    def __init__(self, refuse: Sequence[str] = ()) -> None:
         self.refuse = set(refuse)
         self.posted: list[DealPost] = []
 
-    async def publish(self, posts: Sequence[DealPost]) -> AsyncIterator[PublishResult]:
-        for post in posts:
-            if post.post_id in self.refuse:
-                yield PublishResult((post,), "400 Bad Request")
+    async def publish(self, deals: Sequence[DealPost]) -> AsyncIterator[PublishResult]:
+        for deal in deals:
+            if deal.post_id in self.refuse:
+                yield PublishResult((deal,), "400 Bad Request")
                 continue
-            self.posted.append(post)
-            yield PublishResult((post,))
+            self.posted.append(deal)
+            yield PublishResult((deal,))
 
 
 class FakeNotifier:

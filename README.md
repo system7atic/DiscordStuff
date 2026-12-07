@@ -33,8 +33,9 @@ src/discordstuff/
 │   │   ├── setup.py           # builds the job and registers its commands
 │   │   └── discord/           # its own cards, publisher and slash commands
 │   └── japan_flights/    # third Job: Vancouver to Japan flight deals on RFD and YVR Deals
-│       ├── client.py, feeds.py # Atom feed fetching and parsing
-│       ├── matching.py         # what counts as a Japan flight deal
+│       ├── client.py, feeds.py # Atom feed fetching and parsing (+ atom.py)
+│       ├── sites/              # each Deal site's rules: post IDs, what's a Japan flight deal
+│       ├── wording.py          # the wording those rules look for
 │       ├── job.py              # polling, seeding, posting (+ health.py)
 │       ├── setup.py            # builds the job and registers its commands
 │       └── discord/            # its own cards, publisher and slash commands
@@ -112,17 +113,32 @@ Feed failures are DMed to `ALERT_LIST`: once when a member's feed returns 404, a
 
 ## Japan flights job
 
-Posts new Vancouver to Japan flight deals from two sites, every `JAPAN_FLIGHTS_INTERVAL_SECONDS` (default 1800). Entirely separate from the other jobs.
+Posts new round-trip flight deals from Vancouver to Japan from two sites, every `JAPAN_FLIGHTS_INTERVAL_SECONDS` (default 1800). A sale from all of B.C. or Western Canada counts, since it includes Vancouver; one from only Victoria or another airport doesn't. Entirely separate from the other jobs. Each site's rules live in their own module under `jobs/japan_flights/sites/`.
 
-- **RedFlagDeals:** reads the Atom feed of new Hot Deals threads (`/feed/forum/9`). A thread counts when its title names somewhere in Japan (Japan, Tokyo, Osaka, Narita, KIX, …) and its title or opening post mentions Vancouver or YVR. The feed only holds the latest 15 threads, about 8 hours' worth, so keep the interval well under that.
-- **YVR Deals:** reads its Atom feed (`/atom/1`), where every post is tagged with its origin and destinations. A post counts when it's tagged `japan` and `vancouver` or `yvr`.
+- **RedFlagDeals:** reads the Atom feed of new Hot Deals posts (`/feed/forum/9`). RFD has no usable tags, so the wording decides:
+  - The title has to be about flying (an airline, "flights", "return", "nonstop", an airport code, …), and neither the title nor the post's text may say it's one way only.
+  - Then either the title names somewhere in Japan (Tokyo, Osaka, Hiroshima, NRT, "yvr-kix", …) and leaves from Vancouver, or it's a "Vancouver to Asia" sale whose text names Japan.
+  - Leaving from Vancouver means the title names Vancouver, YVR, B.C. or Western Canada. A title naming only somewhere else ("Calgary to Tokyo") doesn't count, even if the text mentions Vancouver. A title naming nowhere in Canada counts if the text says the flights leave Vancouver ("from Vancouver", "YVR to"), and not "not from Vancouver".
+  - A title going the other way, like "Tokyo to Vancouver", doesn't count.
+  - The feed only holds the latest 15 posts, about 8 hours' worth, so keep the interval well under that.
+- **YVR Deals:** reads its Atom feed (`/atom/1`), where every post is tagged with its origin and destinations. A post counts when it's tagged `japan` and `vancouver` or `yvr`, and nothing in it says one way only.
 
-Both are read with an honest User-Agent, which both sites' robots.txt allow. Redirects aren't followed: RFD sends bots it won't serve to a paid-access host, which is treated as a failure.
+Both are read with an honest User-Agent, which both sites' robots.txt allow. Redirects aren't followed, and nothing is done to get around a site refusing the bot.
 
-- `/subscribe-japan-flights` and `/unsubscribe-japan-flights` opt in or out of being @mentioned on every deal. Deals are posted whether or not anyone's subscribed.
+- `/subscribe-japan-flights` and `/unsubscribe-japan-flights` opt in or out of being @mentioned on every deal. Deals are posted whether or not anyone's subscribed. The mentions go on the first message Discord accepts.
 - `/test-japan-flights` (dev only) previews the card layout with sample deals.
 
-Turning the job on doesn't post what's already there: the first time it reads each site, it records that site's current deals silently. A site whose feed fails 3 polls in a row is DMed to `ALERT_LIST` once, with a follow-up when it recovers; one site failing never stops the other. A deal Discord refuses outright is skipped and DMed rather than retried forever.
+Turning the job on doesn't post what's already there: the first time it reads each site, it records that site's current deals silently, and nothing published before that read is ever posted. So neither a fresh start nor a change to what counts as a deal can post old deals.
+
+Failures are DMed to `ALERT_LIST`, and one site failing never stops the other:
+
+- A site blocking the bot (a 401 or 403, or a redirect to another host, such as RFD's paid bot-access service, tollbit) is DMed straight away, explaining what happened.
+- A block is explained even if the site was already reported as failing for another reason.
+- Any other failure, a 429 included, is DMed once it has happened 3 polls in a row.
+- Either way, there's a follow-up DM when the site works again.
+- A 429 skips that site until its Retry-After has passed (30 minutes if it gives none, 6 hours at most), without a DM.
+- If a site's feed no longer reaches back to the last time it was read (the bot was off, or the site failed, for longer than the feed covers), deals may have been missed. That's DMed with a link to browse the site's Japan flight deals by hand.
+- A deal Discord refuses outright is skipped and DMed rather than retried forever.
 
 ## Development
 

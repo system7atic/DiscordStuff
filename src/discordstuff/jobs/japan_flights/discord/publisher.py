@@ -1,12 +1,11 @@
 import logging
-from collections.abc import AsyncIterator, Sequence
-from dataclasses import replace
-from typing import Protocol
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from typing import Any, Protocol
 
 import discord
 
 from discordstuff.errors import describe_exception
-from discordstuff.jobs.japan_flights.discord.messages import DealMessage, build_deal_messages
+from discordstuff.jobs.japan_flights.discord.messages import DealMessage, chunk_deals, mentions
 from discordstuff.jobs.japan_flights.job import PublishResult
 from discordstuff.jobs.japan_flights.models import DealPost
 from discordstuff.notifications.discord.client import DiscordClient
@@ -16,6 +15,9 @@ logger = logging.getLogger(__name__)
 # Discord's answer to a message it will never accept (an invalid form body).
 # Anything else, such as a 5xx or a permissions error, can recover.
 HTTP_BAD_REQUEST = 400
+
+# Sends one message: a channel's `send`.
+MessageSender = Callable[..., Awaitable[Any]]
 
 
 class JapanFlightSubscriberSource(Protocol):
@@ -30,36 +32,22 @@ class DiscordDealPublisher:
         self,
         discord_client: DiscordClient,
         channel_id: int,
-        subscribers: JapanFlightSubscriberSource,
-    ):
+        japan_flight_subscribers: JapanFlightSubscriberSource,
+    ) -> None:
         self._discord = discord_client
         self._channel_id = channel_id
-        self._subscribers = subscribers
+        self._japan_flight_subscribers = japan_flight_subscribers
 
-    async def publish(self, posts: Sequence[DealPost]) -> AsyncIterator[PublishResult]:
+    async def publish(self, deals: Sequence[DealPost]) -> AsyncIterator[PublishResult]:
         channel = await self._channel()
-        subscriber_ids = await self._subscribers.list_all()
-        for message in build_deal_messages(posts, subscriber_ids):
-            async for result in self._send(channel, message):
-                yield result
-        logger.info("Sent %d Japan flight deals to %d subscribers", len(posts), len(subscriber_ids))
-
-    async def _send(
-        self, channel: discord.abc.Messageable, message: DealMessage
-    ) -> AsyncIterator[PublishResult]:
-        """A refused message is retried a deal at a time, so one bad deal
-        can't keep the rest from posting."""
-        rejection = await _try_send(channel, message)
-        if rejection is None or len(message.deals) == 1:
-            yield PublishResult(message.deals, rejection)
-            return
-        content = message.content
-        for deal in message.deals:
-            single = replace(message, deals=(deal,), content=content)
-            single_rejection = await _try_send(channel, single)
-            if single_rejection is None:
-                content = None
-            yield PublishResult(single.deals, single_rejection)
+        subscriber_ids = await self._japan_flight_subscribers.list_all()
+        async for result in post_deals(channel.send, deals, subscriber_ids):
+            yield result
+        logger.info(
+            "Sent %d Japan flight deals to %d Japan flight subscribers",
+            len(deals),
+            len(subscriber_ids),
+        )
 
     async def _channel(self) -> discord.abc.Messageable:
         # Repeats the other Jobs' lookup rather than sharing it, so this Job
@@ -77,11 +65,40 @@ class DiscordDealPublisher:
         return channel
 
 
-async def _try_send(channel: discord.abc.Messageable, message: DealMessage) -> str | None:
+async def post_deals(
+    send: MessageSender, deals: Sequence[DealPost], subscriber_ids: Sequence[int]
+) -> AsyncIterator[PublishResult]:
+    """Posts the deals up to 10 a message. The mentions go on the first message
+    Discord accepts, so a refused one never costs Japan flight subscribers their
+    ping, and nobody is pinged twice."""
+    pending_mentions = mentions(subscriber_ids)
+    for chunk in chunk_deals(deals):
+        async for result in _send_or_split(send, DealMessage(chunk, pending_mentions)):
+            if result.rejection is None:
+                pending_mentions = None
+            yield result
+
+
+async def _send_or_split(send: MessageSender, message: DealMessage) -> AsyncIterator[PublishResult]:
+    """A refused message is retried a deal at a time, so one bad deal can't keep
+    the rest from posting. The mentions go with the first one that posts."""
+    rejection = await _try_send(send, message)
+    if rejection is None or len(message.deals) == 1:
+        yield PublishResult(message.deals, rejection)
+        return
+    content = message.content
+    for deal in message.deals:
+        single_rejection = await _try_send(send, DealMessage((deal,), content))
+        if single_rejection is None:
+            content = None
+        yield PublishResult((deal,), single_rejection)
+
+
+async def _try_send(send: MessageSender, message: DealMessage) -> str | None:
     """None once sent, or why Discord refused it for good. Raises on any failure
     a later retry could get past."""
     try:
-        await channel.send(**message.to_send_kwargs())
+        await send(**message.to_send_kwargs())
     except discord.HTTPException as exc:
         if exc.status != HTTP_BAD_REQUEST:
             raise
